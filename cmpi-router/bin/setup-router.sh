@@ -941,7 +941,9 @@ systemctl enable systemd-networkd systemd-resolved
 
 # resolver: resolved fetches upstream DNS from the WAN lease; dnsmasq serves LAN clients from that
 install -d /etc/systemd/resolved.conf.d
-printf '[Resolve]\nDNSStubListener=no\n' > /etc/systemd/resolved.conf.d/router.conf
+# Domains=: the search domain. Without it systemd-resolved (nsswitch's `resolve`, ahead of `dns`) answers "not found" to a
+# bare name like cmlaptop and glibc never reaches `search cmnet` in /etc/resolv.conf, so only cmlaptop.cmnet resolved on cpbee.
+printf '[Resolve]\nDNSStubListener=no\nDomains=%s\n' "$LAN_DOMAIN" > /etc/systemd/resolved.conf.d/router.conf
 bk /etc/resolv.conf
 # cpbee asks its own dnsmasq (it knows the LAN names, domain cmnet); dnsmasq forwards to the uplink servers resolved keeps current
 rm -f /etc/resolv.conf
