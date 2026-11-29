@@ -26,6 +26,11 @@ def traffic    trafficgraph.service "start stop restart"     "Traffic graphs"
 def webmin     webmin.service       "start stop restart"     "Webmin"
 def terminals  nginx.service        "restart"                "Terminal apps (nginx)"
 def vax        vax.service          "start stop"             "VAX (cpvax)"
+# plain-text services, LAN only, off until wanted: start also opens the port to lan0 in the LIVE firewall, stop closes it again
+# (what `setup-services.sh on|off ftp|telnet` does; a reboot closes them)
+def ftp        vsftpd.service       "start stop"             "FTP (vsftpd)"
+def telnet     telnet.socket        "start stop"             "telnet (telnetd)"
+declare -A PORTS=([ftp]="21, 40000-40009" [telnet]="23")
 
 cmd=${1:-}; name=${2:-}; by=${3:-?}
 by=$(printf '%s' "$by" | tr -cd 'A-Za-z0-9._@-' | cut -c1-40)
@@ -50,6 +55,24 @@ if [[ $name == vax && $cmd == stop ]]; then
   [[ $(state vax) == active ]] || fail "the VAX is not running"
   nohup vax-ctl shutdown >/dev/null 2>&1 &
   printf 'orderly shutdown of the VAX started (vax-ctl shutdown); it takes a few minutes\n'
+  exit 0
+fi
+
+# ftp and telnet: the firewall rule goes with the service (comment "svc-NAME", the same tag setup-services.sh uses)
+if [[ -n ${PORTS[$name]+x} ]]; then
+  fwdrop() { local h; for h in $(nft -a list chain inet filter input | sed -n "s/.*comment \"svc-$name\" # handle \([0-9]*\)\$/\1/p"); do nft delete rule inet filter input handle "$h"; done; }
+  if [[ $cmd == start ]]; then
+    systemctl cat "${UNIT[$name]}" >/dev/null 2>&1 || fail "${LABEL[$name]} is not installed (sudo ./bin/setup-services.sh $name)"
+    fwdrop
+    nft add rule inet filter input iifname '"lan0"' tcp dport "{ ${PORTS[$name]} }" accept comment "\"svc-$name\"" || fail "could not open port(s) ${PORTS[$name]} in the firewall"
+    out=$(timeout 60 systemctl start "${UNIT[$name]}" 2>&1) || { fwdrop; fail "start ${LABEL[$name]} failed: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-200)"; }
+    printf '%s: started, port(s) %s open to the LAN (plain text; stop it when done)\n' "${LABEL[$name]}" "${PORTS[$name]}"
+  else
+    timeout 60 systemctl stop "${UNIT[$name]}" >/dev/null 2>&1 || true
+    [[ $name == telnet ]] && { systemctl stop 'telnet@*.service' >/dev/null 2>&1 || true; }
+    fwdrop
+    printf '%s: stopped, firewall port(s) closed -> now %s\n' "${LABEL[$name]}" "$(state "$name")"
+  fi
   exit 0
 fi
 

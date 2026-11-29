@@ -36,8 +36,12 @@ echo "fw ran" >> "$SANDBOX/fw.log"
 { cat "$SANDBOX/base"; for pr in tcp udp; do
     [ -f "$D/lan0-\$pr-ports" ] || continue
     awk -v pr=\$pr '\$1 ~ /^[0-9]+\$/ { printf "\t\tiifname \"lan0\" %s dport %s accept\n", pr, \$1 }' "$D/lan0-\$pr-ports"; done
+  for pr in tcp udp; do
+    [ -f "$D/wan0-\$pr-ports" ] || continue
+    awk -v pr=\$pr '\$1 ~ /^[0-9]+\$/ { printf "\t\tiifname \"wan0\" ip saddr { 192.168.0.0/16 } %s dport %s accept\n", pr, \$1 }' "$D/wan0-\$pr-ports"; done
   echo "	}"; echo "}"; } > "$RS"
 EOF
+sed -i "s/^# LAN_UDP_PORTS_FILE=\.\.\./# LAN_UDP_PORTS_FILE WAN_PORTS_FILE WAN_UDP_PORTS_FILE/" "$ROUTER"
 chmod +x "$ROUTER"; export LAN_PORT_ROUTER="$ROUTER"
 cat > "$SANDBOX/base" <<'EOF'
 table inet filter {
@@ -46,6 +50,8 @@ table inet filter {
 		ct state established,related accept
 		iifname "lan0" tcp dport { 22, 53 } accept
 		iifname "lan0" udp dport { 53, 67 } accept
+		iifname "wan0" udp sport 67 udp dport 68 accept
+		iifname "wan0" ip saddr { 10.0.0.0/8, 192.168.0.0/16 } udp sport 1900 udp dport 32768-60999 accept
 EOF
 reset() {   # reset: lists with 443 and 25, the firewall loaded from them
   rm -rf "$D"; mkdir -p "$D"; rm -f "$SANDBOX/fw.log"
@@ -233,6 +239,63 @@ check "  says which one cmrouter forwards" 'grep "13415/tcp" "$OUT" | grep -q "c
 check "  keeps a colon in the description" 'has "$OUT" "Vuze: test"'
 LAN_PORT_UPNP_LEASES="$SANDBOX/none" lp upnp
 check "no lease file: says UPnP is not set up, exit 1" '[ $RC = 1 ] && has "$OUT" "not set up"'
+
+# --------------------------------------------------------------------------
+t "wan-port: the same script, called by that name, for wan0"
+unset LAN_PORT_UPNP_LEASES LAN_PORT_UPNP_MAPPED; export LAN_PORT_DIR="$D" LAN_PORT_RULESET="$RS"   # back to the cmpi-router fixture
+ln -s "$LP" "$SANDBOX/wan-port"
+wp() { "$SANDBOX/wan-port" "$@" > "$OUT" 2>&1; RC=$?; }
+reset
+wp;                       check "no command: the usage, under its own name" '[ $RC = 0 ] && has "$OUT" "wan-port list" && ! has "$OUT" "lan-port list"'
+wp check;                 check "wan0 fixed rules (DHCP replies, SSDP answers) are not 'open but unlisted'" '[ $RC = 0 ] && has "$OUT" "lists and live firewall agree"'
+wp plan 631 "CUPS (cpbee)"
+check "plan: would add it to the wan0 list, then reload; exit 3" '[ $RC = 3 ] && has "$OUT" "would add '"'"'631  # CUPS (cpbee)'"'"' to $D/wan0-tcp-ports" && has "$OUT" "then run setup-router.sh fw"'
+wp add 631 "CUPS (cpbee) for the phone on cmrouter"
+check "add: listed in wan0-tcp-ports, reloaded, confirmed open on wan0" '[ $RC = 0 ] && grep -qx "631  # CUPS (cpbee) for the phone on cmrouter" "$D/wan0-tcp-ports" && [ "$(fws)" = 2 ] && has "$OUT" "open: 631/tcp accepted on wan0"'
+check "  the lan0 lists are untouched" '! grep -q 631 "$D/lan0-tcp-ports" && [ ! -e "$D/lan0-udp-ports" ]'
+wp check;                 check "check: lists and firewall agree" '[ $RC = 0 ]'
+lp check;                 check "  and lan-port does not count the wan0 port as its own" '[ $RC = 0 ] && ! has "$OUT" "OPEN BUT UNLISTED" && ! has "$OUT" "LISTED, NOT OPEN"'
+lp add 631 "lan side too"
+check "  the same number on lan0 is a separate entry" '[ $RC = 0 ] && grep -qx "631  # lan side too" "$D/lan0-tcp-ports" && grep -qx "631  # CUPS (cpbee) for the phone on cmrouter" "$D/wan0-tcp-ports"'
+wp add 631 "again"
+check "add again: already listed and open, no reload" '[ $RC = 0 ] && has "$OUT" "already listed and open: 631/tcp" && [ "$(grep -c "^631 " "$D/wan0-tcp-ports")" = 1 ]'
+wp list;                  check "list: only the wan0 list" '[ $RC = 0 ] && grep -qP "^631/tcp\tCUPS" "$OUT" && ! has "$OUT" Apache'
+wp add 5353/udp "mDNS"
+check "udp: the wan0 udp list is made" '[ $RC = 0 ] && grep -qx "5353  # mDNS" "$D/wan0-udp-ports" && has "$OUT" "open: 5353/udp"'
+wp remove 631 5353/udp
+check "remove: unlisted from the wan0 lists, lan0 kept" '[ $RC = 0 ] && ! grep -q 631 "$D/wan0-tcp-ports" && ! grep -q 5353 "$D/wan0-udp-ports" && grep -qx "631  # lan side too" "$D/lan0-tcp-ports"'
+reset
+sed -i 's/udp dport 68 accept/&\n\t\tiifname "wan0" ip saddr 10.0.0.0\/8 tcp dport 8080 accept/' "$RS"
+wp add 631 "CUPS"
+check "an open-but-unlisted wan0 port: refused, nothing changed" '[ $RC = 1 ] && has "$OUT" "tcp/8080" && has "$OUT" "nothing was changed" && [ ! -e "$D/wan0-tcp-ports" ]'
+reset
+LAN_PORT_ROUTER="$SANDBOX/router-old" wp plan 631 "CUPS"
+check "a setup-router.sh without WAN lists: refused" '[ $RC = 1 ] && has "$OUT" "REFUSED: setup-router.sh has no WAN lists (wan0-tcp-ports)"'
+LAN_PORT_ROUTER="$SANDBOX/router-old" lp plan 6697 "Ergo"
+check "  (lan-port is not affected)" '[ $RC = 3 ] && ! has "$OUT" "REFUSED"'
+
+# --------------------------------------------------------------------------
+t "setup-router.sh renders the wan0 lists (the real write_nft, sandboxed)"
+SR="$here/../../cmpi-router/bin/setup-router.sh"
+if [ -r "$SR" ] && grep -q WAN_PORTS_FILE "$SR"; then
+  W="$SANDBOX/wr"; mkdir -p "$W/bk"
+  s=$(grep -n '^bk(){' "$SR" | cut -d: -f1); e=$(grep -n '^  mv "\$new" "\$conf"' "$SR" | head -1 | cut -d: -f1)
+  { echo 'nft(){ return 0; }'; sed -n '/^SSH_FROM_FILE=/,/^UPNP_MARK=/p' "$SR"; sed -n "${s},$((e+1))p" "$SR"; } > "$W/slice.sh"
+  printf '631  # CUPS\n# a comment\n\n8000 # x\n' > "$W/tcp"; printf '5353 # mdns\n' > "$W/udp"
+  render() { ( set -euo pipefail; export SSH_FROM_FILE="$W/ssh" LAN_PORTS_FILE="$W/none" LAN_UDP_PORTS_FILE="$W/none" WAN_PORTS_FILE="$W/tcp" WAN_UDP_PORTS_FILE="$W/udp" WAN_FROM_FILE="$W/from" NFT_CONF_FILE="$W/nft.conf" BK="$W/bk" UPNP_MARK="$W/none"
+      . "$W/slice.sh"; write_nft ) > "$OUT" 2>&1; RC=$?; }
+  rm -f "$W/from"; render
+  check "listed ports are accepted on wan0, from private addresses only" '[ $RC = 0 ] && has "$W/nft.conf" "iifname \"wan0\" ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } tcp dport 631 accept" && has "$W/nft.conf" "tcp dport 8000 accept" && has "$W/nft.conf" "udp dport 5353 accept"'
+  check "  comments and blank lines are skipped" '! has "$W/nft.conf" "dport # " && [ "$(grep -c "iifname \"wan0\" ip saddr" "$W/nft.conf")" = 3 ]'
+  printf '# household\n192.168.1.0/24 192.168.5.7\n' > "$W/from"; render
+  check "wan0-from narrows the sources" '[ $RC = 0 ] && has "$W/nft.conf" "ip saddr { 192.168.1.0/24, 192.168.5.7 } tcp dport 631 accept"'
+  echo evil > "$W/from"; render
+  check "a bad wan0-from entry stops the render" '[ $RC = 1 ] && has "$OUT" "bad entry '"'"'evil'"'"'"'
+  rm -f "$W/tcp" "$W/udp" "$W/from"; render
+  check "no wan0 lists: no wan0 service rule" '[ $RC = 0 ] && ! has "$W/nft.conf" "iifname \"wan0\" ip saddr"'
+else
+  printf '  skip  cmpi-router/bin/setup-router.sh not found or without WAN lists\n'
+fi
 
 echo
 echo "lan-port tests: $PASS passed, $FAIL failed"

@@ -21,6 +21,8 @@ TOOLS     := monthly-digest auth auth-askpass auth-canary auth-ftp auth-telnet g
 # net-login does ssh/sudo/telnet logins by the name it is called by; these symlinks to it are installed beside it.
 # Add more (ssh-wwl, sudo-cpbee, ...) with:  make install MFA_LINKS="ssh-mfa sudo-mfa telnet-netrc ssh-wwl"
 MFA_LINKS ?= ssh-mfa ssh-gui sudo-mfa telnet-netrc sudo-gui
+# lan-port is also installed under this name (wan-port: the same script for wan0, picked by the name it is called by).
+PORT_LINKS ?= wan-port
 CPR       := ../cmpi-router
 INSTALL   := install
 
@@ -37,6 +39,7 @@ install-tools:
 	$(INSTALL) -d $(DESTDIR)$(PREFIX)/bin
 	$(INSTALL) -m 755 $(TOOLS) $(DESTDIR)$(PREFIX)/bin/
 	cd $(DESTDIR)$(PREFIX)/bin && for l in $(MFA_LINKS); do ln -sf net-login $$l; done
+	cd $(DESTDIR)$(PREFIX)/bin && for l in $(PORT_LINKS); do ln -sf lan-port $$l; done
 
 install-cpbee:
 	$(INSTALL) -d $(DESTDIR)$(PREFIX)/sbin
@@ -48,7 +51,7 @@ install-cpbee:
 	else echo "$(TRAFFIC_DIR) not found: traffic graphs are not installed here, the /router page files were skipped"; fi
 
 uninstall: uninstall-cpbee
-	cd $(DESTDIR)$(PREFIX)/bin && rm -f $(TOOLS) $(MFA_LINKS)
+	cd $(DESTDIR)$(PREFIX)/bin && rm -f $(TOOLS) $(MFA_LINKS) $(PORT_LINKS)
 
 uninstall-cpbee:
 	rm -f $(DESTDIR)$(PREFIX)/sbin/upnp-sync-cmrouter

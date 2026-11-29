@@ -13,7 +13,7 @@ docstring at the top of the file. Python 3 and bash only; they run on Linux, mac
 | [mfa-seed](mfa-seed) | `auth seed` plus a check: makes your one-time-code seed in the vault, shows it as a QR code for a phone app, and verifies the first code |
 | [qr-show](qr-show) | draw a QR code in the terminal (ANSI colours, or sixel); pure Python, no packages |
 | [netrc-to-tickets](netrc-to-tickets) | move logins from `~/.netrc` into `~/.mu-tickets` |
-| [lan-port](lan-port) | open, close and audit the LAN ports of cpbee |
+| [lan-port](lan-port) | open, close and audit the LAN ports of cpbee; called `wan-port` (a symlink) it does the same for the ports cpbee offers to the network upstream of wan0 |
 | [traceroute-plus.sh](traceroute-plus.sh) | traceroute that also asks each hop about itself |
 | [auth-on-cpbee.sh](auth-on-cpbee.sh) | install or update `auth` and `identity` on cpbee |
 | [cpbee-sudo-mfa-setup.sh](cpbee-sudo-mfa-setup.sh) | make `sudo` on cpbee ask for a one-time code, and turn direct root login off |
@@ -109,6 +109,24 @@ lan-port upnp                                 # ports LAN clients opened by UPnP
 
 UPnP itself is `sudo ./bin/setup-router.sh upnp` in cmpi-router: miniupnpd on lan0, whose mappings are passed on to the
 router upstream of cpbee (cmrouter), so e.g. Vuze's port test can pass through both NATs.
+
+### wan-port
+
+`wan-port` is `lan-port` under another name (`make install` links it), for the *other* side of the router: a service
+running on cpbee itself that clients on the network upstream of wan0 (cmrouter's Wi-Fi, 192.168.1.0/24) should reach,
+for example CUPS for a phone. Same commands (`list`, `check`, `plan`, `add`, `remove`), its lists are
+`/etc/router-setup/wan0-tcp-ports` and `wan0-udp-ports`, and `setup-router.sh fw` turns each listed port into
+`iifname "wan0" ip saddr { ... } tcp dport PORT accept`.
+
+```bash
+wan-port plan 631 "CUPS: shared printer cmprinter (cups on cpbee)"
+wan-port add  631 "CUPS: shared printer cmprinter (cups on cpbee)"
+wan-port list
+```
+
+Only private source addresses (10/8, 172.16/12, 192.168/16) are ever allowed, never the internet; put ipv4/CIDR words in
+`/etc/router-setup/wan0-from` to narrow that, e.g. `192.168.1.0/24`. It opens a port on cpbee only: it does not forward
+anything to the LAN, which would be a DNAT rule (or UPnP), not an input port.
 
 ## traceroute-plus.sh
 
