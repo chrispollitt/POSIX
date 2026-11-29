@@ -35,13 +35,22 @@
 # LAN_PORT_RULESET (a file to read instead of `nft list ruleset`), LAN_PORT_ROUTER (setup-router.sh),
 # LAN_PORT_DRY=1 (print the commands that change anything, do not run them), LAN_PORT_IIF, LAN_PORT_LIKE,
 # LAN_PORT_RUNTIME=0 (off a cmpi-router box, `add` opens nothing at runtime: it prints the rules, exit 2).
+#
+# wan-port: the same script called by another name (a symlink, like net-login), for the WAN side: the ports of
+# wan0 that the router itself answers, i.e. a service on cpbee offered to the network upstream (cmrouter's), e.g. CUPS
+# for a phone on cmrouter's Wi-Fi.  Same commands; its lists are /etc/router-setup/wan0-tcp-ports and wan0-udp-ports.
+# setup-router.sh opens each listed port on wan0 ONLY for private source addresses (10/8, 172.16/12, 192.168/16, or what
+# /etc/router-setup/wan0-from lists, one ipv4/CIDR per word), never for the whole internet.  It does not forward
+# anything to the LAN (that is a DNAT, not an input port), and `upnp` is a lan0 matter, so wan-port has no use for it.
 set -euo pipefail
 
-IF=${LAN_PORT_IF:-lan0}
+PROG=${0##*/}
+case $PROG in wan-port*) DEFAULT_IF=wan0 ;; *) DEFAULT_IF=lan0 ;; esac
+IF=${LAN_PORT_IF:-$DEFAULT_IF}
 DIR=${LAN_PORT_DIR:-/etc/router-setup}
 SUDO=${SUDO-sudo}; [ "$(id -u)" = 0 ] && SUDO=
 
-die() { echo "lan-port: $*" >&2; exit 1; }
+die() { echo "$PROG: $*" >&2; exit 1; }
 list_of() { echo "$DIR/$IF-$1-ports"; }                       # list_of tcp|udp
 
 run() { if [ "${LAN_PORT_DRY:-0}" = 1 ]; then echo "  would run: $*"; else "$@"; fi; }
@@ -98,6 +107,10 @@ unlisted_open() {   # unlisted_open: "tcp/143" ... open now (LIVE_*) but in no l
     for p in $(comm -13 <(echo "$lst") <(echo "${!v}")); do
       # the fixed rules (SSH, DNS, DHCP) are in cmpi-router's template, not in a list
       case "$pr/$p" in tcp/22|tcp/53|udp/53|udp/67) continue ;; esac
+      if [ "$IF" = wan0 ]; then   # wan0's fixed rules: DHCP replies, and the SSDP answers `upnp` allows (udp 32768-60999)
+        [ "$pr/$p" != udp/68 ] || continue
+        if [ "$pr" = udp ] && [ "$p" -ge 32768 ] && [ "$p" -le 60999 ]; then continue; fi
+      fi
       echo "$pr/$p"
     done
   done
@@ -119,7 +132,7 @@ reload() {
   if sr=$(router_script); then
     run $SUDO "$sr" fw
   else
-    echo "lan-port: setup-router.sh not found: run 'sudo ./bin/setup-router.sh fw' in cmpi-router (or set LAN_PORT_ROUTER)" >&2
+    echo "$PROG: setup-router.sh not found: run 'sudo ./bin/setup-router.sh fw' in cmpi-router (or set LAN_PORT_ROUTER)" >&2
     return 1
   fi
 }
@@ -141,13 +154,18 @@ names() { local i out=; for i in "$@"; do out+="${P_PORT[i]}/${P_PROTO[i]} "; do
 
 refusals() {   # why a reload now would be wrong, one line each (classify has run)
   local i sr lost="" u
+  # wan0's lists came later than lan0's: an older setup-router.sh would list the port and never open it
+  if [ "$IF" = wan0 ] && sr=$(router_script) && ! grep -q WAN_PORTS_FILE "$sr" 2>/dev/null; then
+    echo "REFUSED: setup-router.sh has no WAN lists ($IF-tcp-ports) - update cmpi-router first"
+  fi
+  local udpvar=LAN_UDP_PORTS_FILE; [ "$IF" != wan0 ] || udpvar=WAN_UDP_PORTS_FILE
   for i in "${!P_PORT[@]}"; do
-    if [ "${P_PROTO[i]}" = udp ] && sr=$(router_script) && ! grep -q LAN_UDP_PORTS_FILE "$sr" 2>/dev/null; then
+    if [ "${P_PROTO[i]}" = udp ] && sr=$(router_script) && ! grep -q "$udpvar" "$sr" 2>/dev/null; then
       echo "REFUSED: setup-router.sh has no UDP list ($IF-udp-ports) - update cmpi-router first"; break
     fi
   done
   for u in $(unlisted_open); do is_spec_port "$u" || lost+="$u "; done
-  [ -z "$lost" ] || echo "REFUSED: that reload would close ${lost% } (open now, in no list): list them first (lan-port add PORT \"what it is\")"
+  [ -z "$lost" ] || echo "REFUSED: that reload would close ${lost% } (open now, in no list): list them first ($PROG add PORT \"what it is\")"
 }
 
 plan_router() {
@@ -167,12 +185,12 @@ plan_router() {
 add_router() {
   local i ref lf ok
   classify
-  for i in "${!P_PORT[@]}"; do [ -n "${P_WHY[i]}" ] || die "give a comment (what it is, and the project): lan-port add ${P_PORT[i]}/${P_PROTO[i]} \"...\""; done
+  for i in "${!P_PORT[@]}"; do [ -n "${P_WHY[i]}" ] || die "give a comment (what it is, and the project): $PROG add ${P_PORT[i]}/${P_PROTO[i]} \"...\""; done
   if [ $(( ${#TOADD[@]} + ${#NOTOPEN[@]} )) -eq 0 ] && [ $KNOWN = 1 ]; then
     echo "already listed and open: $(names "${OKL[@]}")"; return 0
   fi
   ref=$(refusals)
-  if [ -n "$ref" ]; then printf 'lan-port: %s\n' "$ref" >&2; die "nothing was changed"; fi
+  if [ -n "$ref" ]; then printf '%s: %s\n' "$PROG" "$ref" >&2; die "nothing was changed"; fi
   for i in ${TOADD[@]+"${TOADD[@]}"}; do
     lf=$(list_of "${P_PROTO[i]}")
     [ -e "$lf" ] || [ "${P_PROTO[i]}" = tcp ] || run $SUDO touch "$lf"
@@ -186,7 +204,7 @@ add_router() {
   reload || exit 1
   if [ "${LAN_PORT_DRY:-0}" != 1 ]; then
     load_live "$(ruleset)"; ok=1
-    for i in "${!P_PORT[@]}"; do live_has "${P_PROTO[i]}" "${P_PORT[i]}" || { ok=0; echo "lan-port: ${P_PORT[i]}/${P_PROTO[i]} is listed but not open" >&2; }; done
+    for i in "${!P_PORT[@]}"; do live_has "${P_PROTO[i]}" "${P_PORT[i]}" || { ok=0; echo "$PROG: ${P_PORT[i]}/${P_PROTO[i]} is listed but not open" >&2; }; done
     [ $ok = 1 ] || die "the reload did not load them (see its message above)"
     echo "open: $(spec_list)accepted on $IF"
   fi
@@ -276,7 +294,7 @@ add_runtime() {
   runtime_rules
   [ ${#RULES[@]} -gt 0 ] || { nothing_to_open; return 0; }
   if [ "${LAN_PORT_RUNTIME:-1}" = 0 ]; then
-    echo "lan-port: not a cmpi-router box ($DIR missing), so $(spec_list)is not listed anywhere; it needs a runtime rule:" >&2
+    echo "$PROG: not a cmpi-router box ($DIR missing), so $(spec_list)is not listed anywhere; it needs a runtime rule:" >&2
     for r in "${RULES[@]}"; do IFS=$'\t' read -r -a f <<<"$r"; rule_text "${f[@]}"; done
     return 2
   fi
@@ -286,8 +304,8 @@ add_runtime() {
     run $SUDO nft add rule "${f[0]}" "${f[1]}" "${f[2]}" iifname "${f[3]}" "${f[4]}" dport "${f[5]}" accept
     applied=1; [ "${LAN_PORT_DRY:-0}" = 1 ] || echo "opened: $(rule_text "${f[@]}")"
   done
-  [ $unapplied = 0 ] || echo "lan-port: the rule(s) above are for EVERY interface, so not run: name the LAN one (LAN_PORT_IIF) or add iifname \"...\"" >&2
-  [ $applied = 0 ] || echo "lan-port: a runtime rule is lost when nftables reloads: add the port to the rule in your ruleset file too" >&2
+  [ $unapplied = 0 ] || echo "$PROG: the rule(s) above are for EVERY interface, so not run: name the LAN one (LAN_PORT_IIF) or add iifname \"...\"" >&2
+  [ $applied = 0 ] || echo "$PROG: a runtime rule is lost when nftables reloads: add the port to the rule in your ruleset file too" >&2
   [ $unapplied = 0 ] || return 2
 }
 
@@ -304,7 +322,7 @@ case $cmd in
     rs=$(ruleset) || die "cannot read the ruleset (try with sudo)"; bad=0
     load_live "$rs"
     for u in $(unlisted_open); do
-      echo "OPEN BUT UNLISTED  ${u#*/}/${u%/*}: open now, in no list: the next 'setup-router.sh fw' will refuse or close it  ->  lan-port add ${u#*/}/${u%/*} \"...\""; bad=1
+      echo "OPEN BUT UNLISTED  ${u#*/}/${u%/*}: open now, in no list: the next 'setup-router.sh fw' will refuse or close it  ->  $PROG add ${u#*/}/${u%/*} \"...\""; bad=1
     done
     for pr in tcp udp; do
       [ -e "$(list_of $pr)" ] || [ "$pr" = tcp ] || continue
@@ -333,7 +351,7 @@ case $cmd in
       END { if (!n) print "no UPnP mappings" }' "$leases" ;;
 
   plan|add)
-    [ -n "${1:-}" ] || die "usage: lan-port $cmd PORT[/udp] \"what it is\" [PORT[/udp] \"what it is\"]..."
+    [ -n "${1:-}" ] || die "usage: $PROG $cmd PORT[/udp] \"what it is\" [PORT[/udp] \"what it is\"]..."
     parse_specs "$@"
     rc=0
     if [ -e "$DIR" ]; then "${cmd}_router" || rc=$?
@@ -341,10 +359,10 @@ case $cmd in
     exit $rc ;;
 
   remove)
-    [ -n "${1:-}" ] || die "usage: lan-port remove PORT[/udp]..."
+    [ -n "${1:-}" ] || die "usage: $PROG remove PORT[/udp]..."
     parse_specs "$@"
     [ -e "$DIR" ] || die "not a cmpi-router box ($DIR missing): no lists to remove from"
     remove_router ;;
 
-  *) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; [ -z "$cmd" ] || exit 2 ;;
+  *) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0" | sed "s/lan-port/$PROG/g"; [ -z "$cmd" ] || exit 2 ;;
 esac

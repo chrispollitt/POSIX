@@ -118,6 +118,12 @@ SSH_FROM_FILE=/etc/router-setup/vr180-ssh-from
 LAN_PORTS_FILE=${LAN_PORTS_FILE:-/etc/router-setup/lan0-tcp-ports}
 # The same for UDP (e.g. 518, talk(1): chat-setup's configure-talkd.sh), same format.
 LAN_UDP_PORTS_FILE=${LAN_UDP_PORTS_FILE:-/etc/router-setup/lan0-udp-ports}
+# The same for the WAN side (managed by `wan-port`, the sister of `lan-port`): ports of cpbee ITSELF offered to the network upstream of
+# wan0 (e.g. CUPS on 631 for a phone on cmrouter's Wi-Fi).  Never to the internet: only from private addresses, or from the
+# ipv4/CIDR words in $WAN_FROM_FILE when it exists.  Same list format; every later run of this script keeps them.
+WAN_PORTS_FILE=${WAN_PORTS_FILE:-/etc/router-setup/wan0-tcp-ports}
+WAN_UDP_PORTS_FILE=${WAN_UDP_PORTS_FILE:-/etc/router-setup/wan0-udp-ports}
+WAN_FROM_FILE=${WAN_FROM_FILE:-/etc/router-setup/wan0-from}
 # UPnP / NAT-PMP for LAN clients (see `upnp` mode): the marker file makes write_nft add the chains miniupnpd fills in.
 UPNP_MARK=${UPNP_MARK:-/etc/router-setup/upnp}
 # Reload the saved ruleset.  `flush ruleset` also wipes the port mappings miniupnpd made, so restart it: it re-creates them from its lease file.
@@ -180,6 +186,23 @@ write_nft(){
 '"    iifname \"lan0\" udp dport $xp accept"; fi
     done < "$LAN_UDP_PORTS_FILE"
   fi
+  # WAN-side service ports (wan-port): from private addresses only, never from the internet
+  local wan_in="" wan_from="10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16" wproto wfile wf we
+  if [[ -r $WAN_FROM_FILE ]]; then
+    wf=$(sed 's/#.*//' "$WAN_FROM_FILE" | tr -s ' \t\n' ' ' | sed 's/^ //; s/ $//')
+    for we in $wf; do
+      [[ $we =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}(/([0-9]|[12][0-9]|3[0-2]))?$ ]] || { echo "bad entry '$we' in $WAN_FROM_FILE (want ipv4 or ipv4/CIDR)" >&2; exit 1; }
+    done
+    if [[ -n $wf ]]; then wan_from=${wf// /, }; fi
+  fi
+  for wproto in tcp udp; do
+    if [[ $wproto == udp ]]; then wfile=$WAN_UDP_PORTS_FILE; else wfile=$WAN_PORTS_FILE; fi
+    [[ -r $wfile ]] || continue
+    while read -r xp _; do
+      if [[ $xp =~ ^[0-9]+$ ]] && (( xp >= 1 && xp <= 65535 )); then wan_in+=$'
+'"    iifname \"wan0\" ip saddr { $wan_from } $wproto dport $xp accept"; fi
+    done < "$wfile"
+  done
   if [[ -e /etc/systemd/network/10-vr180.link ]]; then
     vr_in='    iifname "vr180" udp sport 67 udp dport 68 accept'
     vr_fwd='    iifname "lan0" oifname "vr180" accept'
@@ -230,7 +253,7 @@ table inet filter {
 $graph_in$extra_in
     # WAN: only DHCP replies and rate-limited ping
     iifname "wan0" udp sport 67 udp dport 68 accept
-    iifname "wan0" icmp type echo-request limit rate 5/second accept
+    iifname "wan0" icmp type echo-request limit rate 5/second accept$wan_in
 $up_in
 $vr_in
 $vx_in
