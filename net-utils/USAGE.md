@@ -105,7 +105,7 @@ Things to know:
 - **`auth render netrc|tickets --tmp`** writes a fresh file into a private directory (`$XDG_RUNTIME_DIR`, else `/dev/shm`, else the
   temp dir; mode 700) and prints its path as the last line, for tools that take a file name and should not leave one in `~`.
 - **`auth ca [--out FILE]`** prints the LAN's CA file (public, no unlock): the Simple Inc Signing CA and Root CA, which every cpbee service's certificate (mail, Radicale, the Delta Chat gateway, IRC, web) chains to. Point a client's `cafile` at it instead of setting `verify = false`. It is `/etc/ssl/Simple_Inc/lan/lan-ca.pem` on cpbee (`$AUTH_CA_PATH` overrides; the old `~/.config/tvchat/cpbee-ca.pem` is the fallback). `--smtp` is still accepted and does nothing: port 587 chains to the same CA.
-- **The laptop's `~/user_php/Foo_Bar.php`** is `net-utils/shims/Foo_Bar_lan.php`: `foo LABEL` asks the vault first and falls back to `~/.foo/bar`. An old label that means another label's secret is an alias (built in: `mesh:pg` is `mesh`; more in `~/.config/auth/foo-aliases`, one `OLDLABEL TARGETLABEL` per line), so retiring `~/.foo/bar` cannot break a caller of it on this laptop.
+- **The old Foo_Bar libraries and `~/.foo/bar` are retired (POSIX #11 Phase C, 2026-12-02):** the laptop's LAN shim (`shims/Foo_Bar_lan.php`), `netrc-to-tickets` and `auth import foo` were removed from this repo (they are in git history). `auth foo LABEL` and `auth bar LABEL LOGIN` stay: the webhost's deployed shim still speaks them.
 - **`auth-ftp HOST [options]`** and **`auth-telnet HOST [PORT]`** log in to the VAX (or any ftp/telnet host) from `auth get ftp|telnet HOST`: auth-ftp writes a private one-line `.netrc` in a mode-700 directory and removes it when ftp ends; auth-telnet answers `Username:` and `Password:` with expect. Store the login once: `auth set ftp,telnet@cpvax system`.
 - Planned, not built: `auth` called directly by the tv apps with the files as a
   fallback (tracked in the GitHub issues, chrispollitt/POSIX#14).
@@ -156,8 +156,8 @@ First time only: `auth init-service` on cpbee (the install script `auth-on-cpbee
 A host that cannot reach cpbee (whatwelove.org is outside the LAN) keeps its own service tier. Install `auth` there
 (it is `~/local/usr/bin/auth`), create the file `~/.config/auth/local` (its presence makes `auth` use the local files
 instead of ssh to cpbee), and run `auth init-service`. Jobs there call `~/local/usr/bin/auth get SCHEME HOST LOGIN`
-directly; no ssh and no unlock are involved. Fill it with `auth set --service ...`, or take the old Foo_Bar file
-with `auth import foo ~/.foo/bar --service` (its key is `~/.ssh-OLD/id_rsa`, the default). This store is separate
+directly; no ssh and no unlock are involved. Fill it with `auth set --service ...` (the old `auth import foo` is gone).
+This store is separate
 from cpbee's: a password changed in one is not changed in the other. <!-- allowlist secret -->
 
 - `~/.config/auth/local` makes `auth` use the local files. The word `kill-agent` in that file makes `auth` stop the
@@ -165,7 +165,7 @@ from cpbee's: a password changed in one is not changed in the other. <!-- allowl
 - The webhost store has no dependency on cpbee: it works with cpbee down or unreachable.
 - New or changed secrets reach the webhost by hand: log in with `ssh-wwl` and run `~/local/usr/bin/auth set --service ...` there. There is no push tool, and the webhost TOTP seed stays in the master tier (ssh-wwl is person-unlocked).
 - Every language's `Foo_Bar` library (bash, perl, python, js) goes through `Foo_Bar_w.php`, so the one PHP shim
-  (`shims/Foo_Bar.php`) covers them all. No per-language shims are needed.
+  (deployed on the webhost; the source was `shims/Foo_Bar.php`, now only in git history) covers them all. No per-language shims are needed.
 - **`foo -p` on the webhost (fixed 2026-11-11):** `foo -p LABEL` used to print `failed` twice because the webhost's
   `~/user_bash/Foo_Bar.bash` was an old copy with no `-p` handling. The `-p` version (WebApps `user_bash/Foo_Bar.bash`)
   is installed there now; the old file is `Foo_Bar.bash.orig`.

@@ -44,8 +44,6 @@ jobs:
         run: python3 net-utils/test/test_auth.py
       - name: identity
         run: python3 net-utils/test/test_identity.py
-      - name: netrc-to-tickets
-        run: python3 net-utils/test/test_netrc_to_tickets.py
       - name: monthly-digest
         run: python3 net-utils/test/test_monthly_digest.py
 
