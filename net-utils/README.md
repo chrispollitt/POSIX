@@ -12,7 +12,6 @@ docstring at the top of the file. Python 3 and bash only; they run on Linux, mac
 | [get_mfa_code.py](get_mfa_code.py) | the current one-time code (TOTP) for a host, from the vault or a token file; used by `net-login` |
 | [mfa-seed](mfa-seed) | `auth seed` plus a check: makes your one-time-code seed in the vault, shows it as a QR code for a phone app, and verifies the first code |
 | [qr-show](qr-show) | draw a QR code in the terminal (ANSI colours, or sixel); pure Python, no packages |
-| [netrc-to-tickets](netrc-to-tickets) | move logins from `~/.netrc` into `~/.mu-tickets` |
 | [lan-port](lan-port) | open, close and audit the LAN ports of cpbee; called `wan-port` (a symlink) it does the same for the ports cpbee offers to the network upstream of wan0 |
 | [traceroute-plus.sh](traceroute-plus.sh) | traceroute that also asks each hop about itself |
 | [auth-on-cpbee.sh](auth-on-cpbee.sh) | install or update `auth` and `identity` on cpbee |
@@ -83,17 +82,6 @@ which side is right. Built-in accounts (`root`, `Administrator`, Cygwin's `cyg_s
 in the list skips asking the machine what it runs. Exit 3 on a finding, so a cron job can mail it. (`admin`, the flag on other rows, is
 a different thing: a login that answers for the bots.)
 
-## netrc-to-tickets
-
-`~/.netrc` does not say which protocol a login is for; `~/.mu-tickets` does (`imaps://user:...@host`).  <!-- allowlist secret -->
-This turns netrc entries into tickets, asking for the protocol where the port does not decide it, and offers a real
-protocol for existing `*://` tickets. It shows the plan first, never prints a password, and backs both files up.
-
-```bash
-netrc-to-tickets -n               # show the plan only
-netrc-to-tickets                  # do it after you say yes (--move also removes the entries from the netrc)
-```
-
 ## lan-port
 
 Opens, closes and audits LAN ports on a cmpi-router box (cpbee) through its port lists, so a port is open because
@@ -151,7 +139,7 @@ yet. Safe to run again: an existing vault is left alone, so it also updates the 
 ## Installing: make
 
 ```bash
-sudo make install           # auth, identity, lan-port, netrc-to-tickets, traceroute-plus.sh -> /usr/local/bin
+sudo make install           # auth, identity, lan-port, traceroute-plus.sh -> /usr/local/bin
 sudo make install-cpbee     # on cpbee: upnp-sync-cmrouter -> /usr/local/sbin, the /router page -> /opt/trafficgraph
                             # (traffic service restarted); the router code itself is ../cmpi-router
 make diff                   # repo against the installed copies
@@ -363,7 +351,6 @@ The tests live in [test/](test) and use throwaway directories; they touch none o
 ```bash
 python3 net-utils/test/test_auth.py
 python3 net-utils/test/test_identity.py
-python3 net-utils/test/test_netrc_to_tickets.py
 bash net-utils/test/test_lan_port.sh
 bash net-utils/test/test_net_login.sh
 python3 net-utils/test/test_qr.py

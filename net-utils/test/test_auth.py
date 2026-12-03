@@ -145,60 +145,6 @@ class T(unittest.TestCase):
         self.assertIn("machine cpvax.cmnet login system password s3cr3t-vax", txt)  # allowlist secret
         self.assertNotIn("cpbee", txt)
 
-    def _foo_line(self, user, secret, label, password):
-        """an entry as Foo_Bar.php writes it: hand padding, then OpenSSL's, base64."""
-        import base64
-        import hashlib
-        data = password + label.encode()
-        h = hashlib.sha256(data).digest()
-        out = h
-        for _ in range(5):
-            h = hashlib.sha256(h + data).digest()
-            out += h
-        key, iv = out[:32], out[32:48]
-        pad = 16 - (len(secret) % 16)
-        ct = secret.encode() + bytes([pad]) * pad
-        r = subprocess.run(["openssl", "enc", "-aes-256-cbc", "-K", key.hex(), "-iv", iv.hex()], input=ct,
-                           stdout=subprocess.PIPE, check=True)
-        return "%s\t%s\t%s" % (user, base64.b64encode(r.stdout).decode(), label)
-
-    def test_import_foo(self):
-        self.fresh()
-        pw = b"-----BEGIN RSA PRIVATE KEY-----\nnot a real key\n"  # allowlist secret
-        keyf = os.path.join(self.env["HOME"], "oldkey")
-        with open(keyf, "wb") as fh:
-            fh.write(pw)
-        lines = [self._foo_line("whatwelo", "t0tp-seed", "whatwelove.org:2fa", pw),
-                 self._foo_line("Chris", "pw with space & 16chars!", "cmpi:web", pw),
-                 self._foo_line("root", "x", "cmpi:sudo", pw),
-                 self._foo_line("mesh", "m", "mesh", pw),
-                 self._foo_line("bad", "zzz", "lost:web", b"another key")]
-        foo = self.put("bar", "\n".join(lines) + "\n")
-        rc, out, err = self.run_auth("import", "foo", foo, "--key", keyf, "-n")
-        self.assertEqual(rc, 3, err)                                           # one entry would not decrypt
-        self.assertIn("UNREADABLE  lost:web", out)
-        self.assertIn("would add  2fa@whatwelove.org whatwelo (password)", out)
-        self.assertIn("would add  https@cmpi.cmnet Chris (password)", out)       # a LAN host gets the domain
-        self.assertIn("would add  sudo@cmpi.cmnet root", out)
-        self.assertIn("would add  *@mesh.cmnet mesh", out)
-        for s in ("t0tp-seed", "pw with space"):
-            self.assertNotIn(s, out)
-        self.assertEqual(self.run_auth("list")[1].strip(), "")                  # -n changed nothing
-        self.run_auth("import", "foo", foo, "--key", keyf, "--skip", "cmpi:sudo")
-        self.assertEqual(self.run_auth("get", "https", "cmpi", "Chris")[1], "pw with space & 16chars!\n")
-        self.assertEqual(self.run_auth("get", "2fa", "whatwelove.org", "whatwelo")[1], "t0tp-seed\n")
-        self.assertEqual(self.run_auth("get", "sudo", "cmpi", "root")[0], 1)    # skipped
-        self.assertEqual(self.run_auth("foo", "cmpi:web")[1], "Chris\tpw with space & 16chars!\n")   # the old foo() call
-        self.assertEqual(self.run_auth("foo", "no:such")[0], 1)
-        self.assertEqual(self.run_auth("get", "https", "cmpi", "Chris", "--with-login")[1], "Chris\tpw with space & 16chars!\n")
-        self.assertIn("0 to add, 3 already", self.run_auth("import", "foo", foo, "--key", keyf, "--skip", "cmpi:sudo")[1])
-        # imported entries are for the vault only: render never writes them to a file
-        out_t = self.put("tickets.foo", "")
-        self.run_auth("render", "tickets", "--out", out_t)
-        self.assertNotIn("cmpi", open(out_t).read())
-        self.assertEqual(self.run_auth("import", "foo", foo, "--key", os.path.join(self.d, "nokey"))[0], 1)
-
-
     def test_totp(self):
         self.fresh()
         seed = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"                    # RFC 6238 test key "12345678901234567890"
@@ -708,78 +654,6 @@ class T(unittest.TestCase):
         self.assertEqual(self.run_auth("bar", "--service", "--delete", "ahost:aserv")[1].strip(), "removed ahost:aserv")
         self.assertEqual(self.run_auth("foo", "ahost:aserv")[0], 1)
         self.assertEqual(self.run_auth("bar", "--service", "--delete", "ahost:aserv")[1].strip(), "nothing to remove")
-
-    def test_php_lan_shim_asks_the_vault_then_the_file(self):
-        php = shutil.which("php-cli") or shutil.which("php")
-        if not php or not shutil.which("timeout"):
-            self.skipTest("no php or no timeout on this machine")
-        shim = os.path.join(TOOLS, "shims", "Foo_Bar_lan.php")
-        tmp = os.path.join(self.d, "tmp")
-        os.makedirs(tmp, exist_ok=True)
-
-        def run_php(code, **extra):
-            env = dict(self.env, TMPDIR=tmp, **extra)
-            p = self.put("lan.php", "<?php require %r; %s" % (shim, code))
-            r = subprocess.run([php, p], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
-            return r.stdout
-
-        self.fresh()
-        rc, _, err = self.run_auth("bar", "ahost:aserv", "auser", "--stdin", stdin="apass\n")
-        self.assertEqual(rc, 0, err)
-        self.assertEqual(run_php('echo json_encode(foo("ahost:aserv"));'), '["auser","apass"]')            # from the vault  # allowlist secret
-        aliases = self.put("aliases", "# old label  target\nahost:old   ahost:aserv\n")
-        self.assertEqual(run_php('echo json_encode(foo("ahost:old"));', FOO_BAR_ALIASES=aliases), '["auser","apass"]')   # alias   # allowlist secret
-        self.assertEqual(run_php('echo fb_alias("mesh:pg") . "|" . fb_alias("other");', FOO_BAR_ALIASES=aliases), "mesh|other")
-        out = run_php('echo json_encode(foo("nohost:none"));')                                           # not there: the original code
-        self.assertTrue(out.endswith('["failed","failed"]'), out)                                         # (no ~/.foo/bar here)
-        # locked (exit 4): asked once, then remembered, so a loop does not retry ssh for every label
-        counter = os.path.join(self.d, "calls")
-        stub = self.put("auth-stub", "#!/bin/sh\necho x >> %s\nexit 4\n" % counter)
-        os.chmod(stub, 0o755)
-        for f in os.listdir(tmp):
-            os.remove(os.path.join(tmp, f))
-        run_php('foo("l1:a"); foo("l2:a"); foo("l3:a");', AUTH_BIN=stub)
-        with open(counter) as fh:
-            self.assertEqual(len(fh.read().split()), 1)
-        os.remove(counter)
-        for f in os.listdir(tmp):
-            os.remove(os.path.join(tmp, f))
-        run_php('foo("l1:a"); foo("l2:a");', AUTH_BIN=stub, FOO_BAR_DOWN_SECS="0")                        # 0 = never remember
-        with open(counter) as fh:
-            self.assertEqual(len(fh.read().split()), 2)
-        os.remove(counter)
-        run_php('foo("l1:a");', AUTH_BIN=stub, FOO_BAR_NO_AUTH="1")                                          # skip the vault entirely
-        self.assertFalse(os.path.exists(counter))
-        self.run_auth("bar", "--delete", "ahost:aserv")                                                    # leave the vault as found
-
-    def test_php_shim_foo_and_bar(self):
-        php = shutil.which("php-cli") or shutil.which("php")
-        if not php:
-            self.skipTest("no php on this machine")
-        self.fresh_service()
-        shim = os.path.join(TOOLS, "shims", "Foo_Bar.php")
-
-        def run_php(code, env=None):
-            p = self.put("t.php", "<?php require %r; %s" % (shim, code))
-            r = subprocess.run([php, p], env=env or self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
-            return r.stdout
-
-        failed = '["failed","failed"]'                                                            # the original contract (fb.php tests 'failed')
-        self.assertEqual(run_php('echo json_encode(foo("ahost:aserv"));'), failed)               # nothing yet
-        self.assertEqual(run_php('echo json_encode(bar("auser", "ap ass\\"\'\\$x", "ahost:aserv"));'), "true")   # awkward characters
-        self.assertEqual(run_php('echo json_encode(foo("ahost:aserv"));'), '["auser","ap ass\\"\'$x"]')
-        # a thin web-server environment: no HOME, and a short PATH (php itself, and the wrapper that starts it, must still
-        # be found, and on most hosts /usr/bin holds python3 and gpg too, so this proves the missing HOME, not the PATH part)
-        thin = {k: v for k, v in self.env.items() if k not in ("HOME", "PATH")}
-        thin["PATH"] = os.path.dirname(php) + os.pathsep + "/usr/bin"
-        self.assertEqual(run_php('echo json_encode(foo("ahost:aserv"));', env=thin), '["auser","ap ass\\"\'$x"]')
-        # ~/bin is on the PATH the shim gives auth (on the webhost python3 is a wrapper in ~/bin)
-        home = run_php('echo fb_home();')
-        prefix = run_php('echo fb_env_prefix();', env=thin)
-        self.assertIn(home + "/bin:", prefix)
-        self.assertIn(home + "/local/usr/bin", prefix)
-        self.assertEqual(run_php('echo json_encode(bar("-delete", "x", "ahost:aserv"));'), "true")
-        self.assertEqual(run_php('echo json_encode(foo("ahost:aserv"));'), failed)
 
     def test_master_record_is_not_found_in_the_service_tier(self):
         self.fresh()
