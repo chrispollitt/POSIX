@@ -18,9 +18,10 @@ DESTDIR     ?=
 TRAFFIC_DIR ?= /opt/trafficgraph
 
 TOOLS     := monthly-digest auth auth-askpass auth-canary auth-ftp auth-telnet get_mfa_code.py git-credential-auth identity lan-port mfa-seed net-login qr-show traceroute-plus.sh
-# net-login does ssh/sudo/telnet logins by the name it is called by; these symlinks to it are installed beside it.
-# Add more (ssh-wwl, sudo-cpbee, ...) with:  make install MFA_LINKS="ssh-mfa sudo-mfa telnet-netrc ssh-wwl"
-MFA_LINKS ?= ssh-mfa ssh-gui sudo-mfa telnet-netrc sudo-gui
+# net-login does ssh/sudo/telnet/ftp logins by the name it is called by; these symlinks to it are installed beside it, in $(PREFIX)/bin
+# (/usr/local/bin), never in ~/bin: a copy there would shadow them.  ssh-wwl is "ssh-mfa" to the webhost (built-in shortcut).
+# Add more (sudo-cpbee, ...) with:  make install MFA_LINKS="ssh-mfa sudo-mfa telnet-netrc ssh-wwl sudo-cpbee"
+MFA_LINKS ?= ssh-mfa ssh-gui sudo-mfa telnet-netrc telnet-tickets ftp-tickets ssh-wwl sudo-gui
 # lan-port is also installed under this name (wan-port: the same script for wan0, picked by the name it is called by).
 PORT_LINKS ?= wan-port
 CPR       := ../cmpi-router

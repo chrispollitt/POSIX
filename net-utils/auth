@@ -87,7 +87,8 @@ COMMANDS (answers on stdout, exit 1 when there is none)
                                      between `# BEGIN auth` / `# END auth` lines; the rest of the file is not
                                      touched except older lines for the same scheme+host+login, which the block
                                      replaces; backed up first; mode 600; -n shows the plan without secrets.
-                                     netrc takes only records that came from a netrc, or are ftp or telnet.
+                                     tickets take every record with a secret (ftp://, telnet://, sudo:// and rdp:// too: net-login and ftp-tickets read them there);
+                                     netrc takes only records that came from a netrc, or are ftp or telnet (for tools that read a ~/.netrc).
   ssh-check [HOST...]                which ssh key opens which host (key login only, BatchMode): ok with the key the host
                                      accepted, denied, or unreachable.  Default hosts: those with a sudo@ row in `identity`.
                                      The keys stay on the machines; the vault holds none.  Exit 3 when one fails.
@@ -414,7 +415,7 @@ def totp_code(secret, now, digits=6, step=30):
 def tickets_block(recs):
     lines = []
     for r in sorted(recs, key=lambda r: (r["host"], r["scheme"], r["login"])):
-        if r.get("kind", "password") != "password" or is_netrc_only(r):
+        if r.get("kind", "password") != "password":
             continue
         spec = r.get("hostspec") or r["host"]
         names = [spec]
@@ -437,11 +438,6 @@ def netrc_block(recs):
                 names.append(r["host"].split(".")[0])
             out += ["machine %s login %s password %s" % (n, r["login"], r["secret"]) for n in names]
     return out
-
-
-def is_netrc_only(r):
-    """a record from a netrc (scheme *) or for ftp/telnet belongs in the netrc, not in the tickets."""
-    return bool(r.get("netrc")) or bool(sset(r["scheme"]) & set(NETRC_SCHEMES))
 
 
 def is_netrc(r):
@@ -1040,7 +1036,7 @@ def main(argv=None, restricted=None):
             block = (tickets_block if args[0] == "tickets" else netrc_block)(allrecs)
             old = read_text(path)
             used = [r for r in allrecs if r.get("kind", "password") == "password" and
-                    (is_netrc(r) if args[0] == "netrc" else not is_netrc_only(r))]
+                    (is_netrc(r) if args[0] == "netrc" else True)]
             drop = covered(args[0], used, dom)
             new = splice(old, block, drop, markers=(args[0] == "tickets"))
             gone = sum(1 for x in (old or "").splitlines() if drop(x))

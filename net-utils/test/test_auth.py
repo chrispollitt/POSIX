@@ -274,6 +274,34 @@ class T(unittest.TestCase):
         self.assertNotIn("mail-pw", txt)
         self.assertIn("(unchanged)", self.run_auth("render", "netrc", "--out", f)[1])
 
+    def test_tickets_carry_the_logins_net_login_reads(self):
+        """net-login (sudo-mfa, telnet-netrc, ftp-tickets, ssh-gui) reads ~/.mu-tickets, not ~/.netrc: ftp, telnet, sudo and rdp
+        logins, and ones that came from a netrc (scheme *), are rendered into the tickets as well as (ftp, telnet, netrc ones) the netrc."""
+        self.fresh()
+        self.assertEqual(self.run_auth("set", "ftp,telnet@cpvax", "system", "--stdin", stdin="vax-pw\n")[0], 0)
+        self.assertEqual(self.run_auth("set", "sudo@cpbee", "chris", "--stdin", stdin="sudo-pw\n")[0], 0)
+        self.assertEqual(self.run_auth("set", "rdp@cmdesktop", "chris", "--stdin", stdin="rdp-pw\n")[0], 0)
+        n = self.put("netrc.in", "machine oldbox login ann password ann-pw\n")                                # allowlist secret
+        self.assertEqual(self.run_auth("import", "netrc", n)[0], 0)
+        f = self.put("tickets.net", "")
+        rc, out, err = self.run_auth("render", "tickets", "--out", f)
+        self.assertEqual(rc, 0, err)
+        with open(f) as fh:
+            txt = fh.read()
+        for line in ("ftp://system:vax-pw@cpvax.cmnet\n", "telnet://system:vax-pw@cpvax.cmnet\n",         # allowlist secret
+                     "ftp://system:vax-pw@cpvax\n", "sudo://chris:sudo-pw@cpbee.cmnet\n",                  # allowlist secret
+                     "rdp://chris:rdp-pw@cmdesktop.cmnet\n", "*://ann:ann-pw@oldbox\n"):                   # allowlist secret
+            self.assertIn(line, txt)
+        self.assertNotIn("vax-pw", out)
+        self.assertIn("(unchanged)", self.run_auth("render", "tickets", "--out", f)[1])
+        # the netrc still has only its own kind
+        g = self.put("netrc.net", "")
+        self.assertEqual(self.run_auth("render", "netrc", "--out", g)[0], 0)
+        with open(g) as fh:
+            ntxt = fh.read()
+        self.assertIn("machine cpvax login system password vax-pw\n", ntxt)                                # allowlist secret
+        self.assertNotIn("sudo-pw", ntxt)
+
     def test_one_record_for_several_schemes(self):
         self.fresh()
         rc, out, err = self.run_auth("set", "imaps,smtp@cpbee", "chris", "--stdin", stdin="multi-pw\n")

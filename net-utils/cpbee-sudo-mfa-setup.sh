@@ -7,7 +7,7 @@
 # WHY:    a stolen ssh key for chris@cpbee should not be enough to become root.  sudo then asks for a one-time code as well as
 #         the password.  This is the cpbee counterpart of what the webhost does at login (~/.bashrc runs ssh_auth.py), but done
 #         in PAM, because a ~/.bashrc check can be skipped by running /usr/bin/sudo, a non-interactive shell or another shell.
-#         The laptop side is net-login in sudo mode (POSIX/net-utils: sudo-mfa): it answers the password from ~/.netrc and the
+#         The laptop side is net-login in sudo mode (POSIX/net-utils: sudo-mfa): it answers the password from ~/.mu-tickets and the
 #         code from get_mfa_code.py.
 # WHAT:   1. (cpbee, one ssh -t session, your sudo password once) installs libpam-google-authenticator; makes a random seed;
 #            stores the seed in the vault (MASTER tier only, never the service tier: `auth totp cpbee chris` then needs the vault
@@ -16,7 +16,7 @@
 #              auth required pam_google_authenticator.so secret=/etc/google-authenticator/${USER} user=root   # allowlist secret
 #            A root-owned background timer puts the backup back after 5 minutes UNLESS step 2 confirms, so a mistake cannot
 #            lock you out of sudo for good.
-#         3. from the laptop: runs  sudo-mfa cpbee  (password from ~/.netrc, code from the vault) to touch /run/sudo-mfa-confirmed
+#         3. from the laptop: runs  sudo-mfa cpbee  (password from ~/.mu-tickets, code from the vault) to touch /run/sudo-mfa-confirmed
 #            on cpbee.  If that works it prints CONFIRMED and the timer does nothing.
 #         4. ONLY if step 3 said CONFIRMED (so you cannot lose both ways in): turns direct root login off: PermitRootLogin no in
 #            /etc/ssh/sshd_config.d/20-no-root-login.conf, checked with sshd -t, ssh reloaded (running sessions stay), and then
@@ -24,8 +24,8 @@
 #            KEEP_ROOT_SSH=1; run it alone later with DISABLE_ROOT_SSH=1.
 #            NOTE (found 2026-11-12): root@cpbee with this laptop's key WORKS today, i.e. root ssh is NOT disabled.  Until it
 #            is, sudo MFA protects nothing against someone holding that key.  Nothing in TO_BE_RUN/POSIX/TUIs uses root ssh.
-# NEEDS:  (it asks for these itself when missing)  1. the vault unlocked      2. a line in ~/.netrc:  machine cpbee login chris password <your cpbee
-#         sudo password>   (the plan tells you if it is missing; `auth render netrc` writes the vault's logins there)
+# NEEDS:  (it asks for these itself when missing)  1. the vault unlocked      2. a line in ~/.mu-tickets:  sudo://chris:<your cpbee
+#         sudo password>@cpbee   (percent-encoded; the plan tells you if it is missing; it offers to add it)
 #         3. net-login and get_mfa_code.py next to this script (net-utils/; it uses those, not the ones on PATH)
 # UNDO:   ssh -t cpbee 'sudo cp -p /etc/pam.d/BAK/sudo.STAMP /etc/pam.d/sudo'   (the STAMP is printed; needs a working code, or wait for
 #         the timer; if sudo is broken and root ssh is still open: ssh root@cpbee 'cp -p /etc/pam.d/BAK/sudo.STAMP /etc/pam.d/sudo')
@@ -50,8 +50,8 @@ say "== checks"
 vault=locked
 if ssh -o BatchMode=yes -o ConnectTimeout=8 $HOST auth list >/dev/null 2>&1; then vault=unlocked; fi
 say "   vault on $HOST: $vault   $([ $vault = locked ] && echo '(unlock it: ssh -t cpbee auth unlock)')"
-if grep -qE "^[[:space:]]*machine[[:space:]]+$HOST([[:space:]]|\$)" ~/.netrc 2>/dev/null || grep -qE "machine[[:space:]]+$HOST[[:space:]]" ~/.netrc 2>/dev/null; then netrc=present; else netrc=MISSING; fi
-say "   ~/.netrc entry for $HOST (sudo password): $netrc"
+if grep -qiE "^[[:space:]]*(sudo|[*])://[^@/]*@${HOST%%.*}([.:/[:space:]]|$)" ~/.mu-tickets 2>/dev/null; then netrc=present; else netrc=MISSING; fi
+say "   ~/.mu-tickets sudo:// entry for $HOST (sudo password): $netrc"
 if ssh -o BatchMode=yes -o ConnectTimeout=8 root@$HOST true >/dev/null 2>&1; then rootssh=OPEN; else rootssh=closed; fi
 say "   ssh root@$HOST with this laptop's key: $rootssh"
 have_seed=no; MFA_NO_VAULT= timeout 30 python3 "$GET" $HOST $ME >/dev/null 2>&1 && have_seed=yes
@@ -64,7 +64,7 @@ say "== plan"
 say "   1  cpbee: apt install libpam-google-authenticator; seed -> vault (master tier) + /etc/google-authenticator/$ME (root 0400)"
 say "   2  cpbee: back up /etc/pam.d/sudo -> /etc/pam.d/BAK/sudo.$STAMP, add the pam_google_authenticator line after @include common-auth,"
 say "      start a 5-minute auto-revert timer"
-say "   3  laptop: sudo-mfa $HOST touch /run/sudo-mfa-confirmed  (password from ~/.netrc, code from the vault)  -> CONFIRMED cancels the timer"
+say "   3  laptop: sudo-mfa $HOST touch /run/sudo-mfa-confirmed  (password from ~/.mu-tickets, code from the vault)  -> CONFIRMED cancels the timer"
 say "   4  after CONFIRMED only: disable direct root login (PermitRootLogin no in a drop-in; sshd -t; reload; check ssh root@$HOST is refused).  KEEP_ROOT_SSH=1 skips it"
 say "   phone app (optional, PHONE=1 with APPLY=1): prints an otpauth:// line to paste into an authenticator app as a second copy of the seed"
 
@@ -85,27 +85,30 @@ if [[ $vault != unlocked ]]; then
 fi
 
 if [[ $netrc != present ]]; then
-  say ""; say "~/.netrc has no entry for $HOST.  sudo-mfa needs your sudo password for $ME on $HOST to answer sudo's prompt."
+  say ""; say "~/.mu-tickets has no sudo:// entry for $HOST.  sudo-mfa needs your sudo password for $ME on $HOST to answer sudo's prompt."
   read -r -s -p "sudo password for $ME on $HOST (not shown): " pw; echo
   [[ -n $pw ]] || die "no password given"   # allowlist secret
-  tmpnetrc=$(mktemp); chmod 600 "$tmpnetrc"; trap 'rm -f "$tmpnetrc"' EXIT
-  printf 'machine %s login %s password "%s"\n' "$HOST" "$ME" "$(printf '%s' "$pw" | sed 's/[\\"]/\\&/g')" >"$tmpnetrc"   # allowlist secret
+  tmptickets=$(mktemp); chmod 600 "$tmptickets"; trap 'rm -f "$tmptickets"' EXIT
+  # one ticket line: sudo://LOGIN:PASSWORD@HOST, login and password percent-encoded (what `auth render tickets` writes too)  # allowlist secret
+  enc='import sys,urllib.parse as u; print(u.quote(sys.stdin.read(), safe=""))'
+  u_enc=$(printf '%s' "$ME" | python3 -c "$enc"); p_enc=$(printf '%s' "$pw" | python3 -c "$enc")
+  printf 'sudo://%s:%s@%s\n' "$u_enc" "$p_enc" "$HOST" >"$tmptickets"   # allowlist secret
   if [[ ${pam_state%% *} == 0 ]]; then
     # sudo does not ask for a code yet, so this proves the password before anything on cpbee is changed   # allowlist secret
     say "checking the password with a harmless  sudo true  on $HOST ..."
-    MFA_NETRC=$tmpnetrc MFA_QUIET=1 "$NL" sudo $HOST true </dev/null || die "that password did not work for sudo on $HOST (nothing was changed)"
+    MFA_TICKETS=$tmptickets MFA_QUIET=1 "$NL" sudo $HOST true </dev/null || die "that password did not work for sudo on $HOST (nothing was changed)"
     say "   password ok"
   fi
-  read -r -p "Save it in ~/.netrc (mode 600) so sudo-mfa can use it from now on? [Y/n] " ans
+  read -r -p "Save it in ~/.mu-tickets (mode 600) so sudo-mfa can use it from now on? [Y/n] " ans
   if [[ ${ans:-Y} =~ ^[Yy] ]]; then
     mkdir -p ~/BAK
-    [[ -f ~/.netrc ]] && cp -p ~/.netrc ~/BAK/.netrc.$STAMP && ls -1t ~/BAK/.netrc.* 2>/dev/null | tail -n +4 | while read -r old; do rm -f -- "$old"; done
-    [[ -s ~/.netrc && $(tail -c1 ~/.netrc | wc -l) -eq 0 ]] && echo >>~/.netrc
-    cat "$tmpnetrc" >>~/.netrc; chmod 600 ~/.netrc
-    say "   saved (backup of the old file: ~/BAK/.netrc.$STAMP)"
+    [[ -f ~/.mu-tickets ]] && cp -p ~/.mu-tickets ~/BAK/.mu-tickets.$STAMP && ls -1t ~/BAK/.mu-tickets.* 2>/dev/null | tail -n +4 | while read -r old; do rm -f -- "$old"; done
+    [[ -s ~/.mu-tickets && $(tail -c1 ~/.mu-tickets | wc -l) -eq 0 ]] && echo >>~/.mu-tickets
+    cat "$tmptickets" >>~/.mu-tickets; chmod 600 ~/.mu-tickets
+    say "   saved (backup of the old file: ~/BAK/.mu-tickets.$STAMP)"
   else
     say "   not saved: used for this run only."
-    export MFA_NETRC=$tmpnetrc
+    export MFA_TICKETS=$tmptickets
   fi
   unset pw
   netrc=present
@@ -136,7 +139,7 @@ fi
 
 # ---- steps 1-2 ---------------------------------------------------------------------------------------------------------
 [[ $vault == unlocked ]] || die "unlock the vault first:  ssh -t cpbee auth unlock"
-[[ $netrc == present ]] || die "add  machine $HOST login $ME password <sudo password>  to ~/.netrc first (chmod 600)"
+[[ $netrc == present ]] || die "add  sudo://$ME:<sudo password, percent-encoded>@$HOST  to ~/.mu-tickets first (chmod 600)"
 remote=$(cat <<'REMOTE'
 set -u
 stamp=$1; me=$2; phone=$3
