@@ -63,7 +63,7 @@ Notes:
 - `--note TEXT` keeps a reminder with the record. `--kind` is `password` (default) or `totp`.
 - Matching ignores the port; `https@cpbee:5232` keeps `:5232` only for rendering.
 - Changing a secret keeps where the record came from: a record imported from the old `~/.foo` manager stays
-  out of every rendered file, and one imported from a netrc stays in the netrc.
+  out of every rendered file, and one imported from a netrc stays in the netrc (it is in the tickets too, with the scheme `*`).
 
 ### After a change: render
 
@@ -71,7 +71,7 @@ The tools do not see a new password until the files are regenerated:
 
 ```bash
 auth render tickets -n        # dry run: shows the plan, no secrets
-auth render tickets           # writes ~/.mu-tickets (mail, calendar, contacts, IRC); backs up the old one first
+auth render tickets           # writes ~/.mu-tickets (mail, calendar, contacts, IRC, and the ftp/telnet/sudo/rdp logins that net-login reads); backs up the old one first
 auth render netrc             # writes ~/.netrc (ftp/telnet and the like)
 ```
 
@@ -109,6 +109,7 @@ Things to know:
 - **`auth ca [--out FILE]`** prints the LAN's CA file (public, no unlock): the Simple Inc Signing CA and Root CA, which every cpbee service's certificate (mail, Radicale, the Delta Chat gateway, IRC, web) chains to. Point a client's `cafile` at it instead of setting `verify = false`. It is `/etc/ssl/Simple_Inc/lan/lan-ca.pem` on cpbee (`$AUTH_CA_PATH` overrides; the old `~/.config/tvchat/cpbee-ca.pem` is the fallback). `--smtp` is still accepted and does nothing: port 587 chains to the same CA.
 - **The old Foo_Bar libraries and `~/.foo/bar` are retired (POSIX #11 Phase C, 2026-12-02):** the laptop's LAN shim (`shims/Foo_Bar_lan.php`), `netrc-to-tickets` and `auth import foo` were removed from this repo (they are in git history). `auth foo LABEL` and `auth bar LABEL LOGIN` stay: the webhost's deployed shim still speaks them.
 - **`auth-ftp HOST [options]`** and **`auth-telnet HOST [PORT]`** log in to the VAX (or any ftp/telnet host) from `auth get ftp|telnet HOST`: auth-ftp writes a private one-line `.netrc` in a mode-700 directory and removes it when ftp ends; auth-telnet answers `Username:` and `Password:` with expect. Store the login once: `auth set ftp,telnet@cpvax system`.
+- **`sudo-mfa`, `ssh-wwl`, `telnet-netrc` and `ftp-tickets`** are all `net-login` (installed in `/usr/local/bin`, not `~/bin`) and read **`~/.mu-tickets`**, never `~/.netrc`: a line `sudo://LOGIN:PASSWORD@HOST` answers sudo's prompt, `telnet://` and `ftp://` the VAX's `Username:` / `Password:` (`ftp-tickets` runs `ftp -n`, so the `.netrc` of ftp itself is never read), `rdp://` a Remote Desktop login, and `*://` any of them; the short host name matches too. Put them there with `auth set sudo@cpbee chris` (or `ftp,telnet@cpvax system`) and `auth render tickets`; a tool that finds no line asks for the password and offers to save a line (outside the auth block, so a later render keeps it). `ssh-wwl` needs no password (the webhost wants a one-time code from the vault) and its shortcut is built in. <!-- allowlist secret -->
 - Not done: retiring the rendered files on machines that use `password_cmd`. They stay as the fallback for now (POSIX#11 is closed; it covered the old stores, not these).
 
 ## Jobs: cron and Scheduled Tasks (the service tier)

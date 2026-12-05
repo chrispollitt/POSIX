@@ -2,16 +2,20 @@
 # the next line is a comment to Tcl but not to sh: it starts expect with "--", so options such as -v, -o and --help reach
 # this script instead of being taken by expect itself \
 exec expect -f "$0" -- ${1+"$@"}
-# net-login: one script for the three ways to log in and be answered automatically.  What it does is decided by the NAME it
-# is called by, so install it once and add symlinks (make install does):
+# net-login: one script for the four ways to log in and be answered automatically.  What it does is decided by the NAME it
+# is called by, so install it once and add symlinks (make install does; they all live in /usr/local/bin):
+#
+# Passwords come from ~/.mu-tickets (never ~/.netrc): one URL per line, scheme://LOGIN:PASSWORD@HOST (LOGIN and PASSWORD  # allowlist secret
+# percent-encoded, as `auth render tickets` writes them).  The scheme says what the login is for: sudo, telnet, ftp, rdp.  A
+# line with the scheme * serves any of them.  The host may be the full name or the short one (cpbee.cmnet = cpbee).
 #
 #   ssh-mfa    HOST [ssh options] [command]   ssh; answers the host's "Token:" / "Verification code:" prompt with a fresh
 #                                             one-time code (get_mfa_code.py HOST)
-#   sudo-mfa   HOST [ssh options] [sudo args] runs  ssh -t HOST sudo ...  and answers sudo's prompt for the password from ~/.netrc
-#                                             and its code prompt with get_mfa_code.py.  No sudo args: sudo -i (a root shell)
+#   sudo-mfa   HOST [ssh options] [sudo args] runs  ssh -t HOST sudo ...  and answers sudo's prompt for the password from ~/.mu-tickets
+#                                             (sudo://) and its code prompt with get_mfa_code.py.  No sudo args: sudo -i (a root shell)
 #   sudo-mfa   --local [sudo args]            the same for sudo on THIS machine (no ssh).  Also local: the name sudo-local, MFA_LOCAL=1,
 #                                             or this machine's own name (or localhost) as the host:  sudo-mfa localhost systemctl ...
-#                                             The password comes from the ~/.netrc line for this machine's name, the code from
+#                                             The password comes from the ~/.mu-tickets line for this machine's name, the code from
 #                                             get_mfa_code.py <this machine>.  Handy on cpbee itself, where `auth` is the vault.
 #                                             Already root here: no prompts to answer, so it just runs the command (or sudo
 #                                             with the same arguments if they start with an option) with no expect layer.
@@ -28,33 +32,38 @@ exec expect -f "$0" -- ${1+"$@"}
 # (started from a Windows directory).  WSL answers to HOSTNAME-wsl here (its hostname is the Windows machine's name): the name of
 # the machine itself, e.g. `sudo-mfa cmlaptop ...`, is the Windows host, so that is ssh, not local.
 #
-# Doing it for you, in every mode: the password comes from ~/.netrc, the one-time code from the vault (get_mfa_code.py).  When
+# Doing it for you, in every mode: the password comes from ~/.mu-tickets, the one-time code from the vault (get_mfa_code.py).  When
 # someone is at the terminal and something is missing it asks, and fixes it:
 #   - the vault is locked        -> runs  ssh -t cpbee auth unlock  (you type the passphrase), then carries on
 #   - no code seed               -> offers to run  mfa-seed  (makes your LAN-wide seed, shows a QR code for a phone app)
-#   - no ~/.netrc entry          -> asks for the password (not shown) and, once it has worked, offers to save it in ~/.netrc
-#                                   (mode 600, old file kept in ~/BAK, 3 newest)
+#   - no ~/.mu-tickets entry     -> asks for the password (not shown) and, once it has worked, offers to save it in ~/.mu-tickets
+#                                   (a line outside the auth block, so `auth render tickets` keeps it; mode 600, old file kept
+#                                   in ~/BAK, 3 newest).  To keep it in the vault instead:  auth set sudo@HOST LOGIN
 # MFA_NO_PROMPT=1 turns all of that off (cron, scripts): it then fails with a clear message instead.
-#   telnet-netrc [HOST [PORT]]                telnet; answers "login:"/"Username:" and "Password:" from ~/.netrc
+#   telnet-netrc [HOST [PORT]]                telnet; answers "login:"/"Username:" and "Password:" from ~/.mu-tickets (telnet://).
+#   (or the name telnet-tickets)              The name keeps its old spelling; it no longer reads ~/.netrc.
+#   ftp-tickets  [ftp options] [HOST [PORT]]  ftp -n; sends  user LOGIN  and answers "Password:" from ~/.mu-tickets (ftp://), then
+#                                             hands the terminal over for the ftp> prompt.  The options go to ftp as they are.
 #
 #   ssh-mfa    --gui HOST [command]           remote GUI.  A Linux/Unix host: ssh -X (--trusted: -Y; -Y too when the local X server cannot do
 #                                             untrusted forwarding, as Cygwin's XWin cannot), starting the local X server first if
 #   (or the name ssh-gui)                     it is not running (Cygwin: XWin; macOS: XQuartz; Linux/WSLg: the DISPLAY you have).  A Windows
 #                                             host: Remote Desktop (mstsc on Windows and in WSL, xfreerdp on Linux), logging in with the
-#                                             password from ~/.netrc through a short-lived Windows stored credential, after the vault gate.
+#                                             password from ~/.mu-tickets (rdp://) through a short-lived Windows stored credential, after the vault gate.
 #                                             The kind is found with `ssh HOST uname -s` (Cygwin = Windows), then by port 3389; --x11 or
 #                                             --rdp forces it.  A command after the host is the remote program: X: run over ssh; RDP: the
 #                                             session's shell.  MFA_DRY=1 shows the Windows commands instead of running them.
 #
-# Any name that starts with ssh-, sudo- or telnet- works.  A name that goes on with a label other than mfa or netrc is a
-# shortcut taken from ~/.config/mfa/aliases ($MFA_ALIASES), so  ssh-wwl  is "ssh-mfa" to a fixed host.  Without a
-# recognised name, give the mode first:  net-login ssh|sudo|telnet ...      net-login --help
+# Any name that starts with ssh-, sudo-, telnet- or ftp- works.  A name that goes on with a label other than mfa, netrc or
+# tickets is a shortcut taken from ~/.config/mfa/aliases ($MFA_ALIASES), so  ssh-wwl  is "ssh-mfa" to a fixed host.  Without a
+# recognised name, give the mode first:  net-login ssh|sudo|telnet|ftp ...      net-login --help
 #
 # The aliases file, one line each, "#" starts a comment:     KEY  HOST  [USER  [READY-REGEX]]
 #     wwl            whatwelove.org   whatwelo   Ready!       ssh-wwl and sudo-wwl; USER is whose code/sudo login it is
 #     default-telnet cpvax                                      telnet-netrc with no host
 #   READY-REGEX is what the host prints once you are logged in (ssh-mfa then hands over the terminal at once); the default
-#   is a shell prompt ending in $ # % or >.
+#   is a shell prompt ending in $ # % or >.  The two lines above are built in: ssh-wwl and telnet-netrc work with no
+#   aliases file, and a line in the file with the same key wins.
 #
 # How it behaves (ssh and sudo)
 #   - A prompt for a code is answered whenever it appears, up to $MFA_TRIES times; a rejected code is retried with a fresh
@@ -69,10 +78,10 @@ exec expect -f "$0" -- ${1+"$@"}
 #   - Interactive or command is worked out from the arguments (the first word after the host that is not an ssh option or
 #     an option's value starts the command); MFA_MODE=interactive|command overrides it.
 #   - The code comes from get_mfa_code.py: the vault (auth totp) first, then a token file.  See its --help.
-#   - Secrets never go on a command line or into the output.  ~/.netrc should be readable by you only (it warns if not).
+#   - Secrets never go on a command line or into the output.  ~/.mu-tickets should be readable by you only (it warns if not).
 #
 # Environment (all optional; SSH_WWL_QUIET, _SSH, _USER, _LOGIN_TIMEOUT, _TRIES and _MODE from the old ssh-wwl still work)
-#   MFA_SSH (ssh)  MFA_TELNET (telnet)   MFA_GETCODE (get_mfa_code.py)   MFA_NETRC (~/.netrc)   MFA_ALIASES
+#   MFA_SSH (ssh)  MFA_TELNET (telnet)  MFA_FTP (ftp)   MFA_GETCODE (get_mfa_code.py)   MFA_TICKETS (~/.mu-tickets)   MFA_ALIASES
 #   MFA_LOGIN_TIMEOUT (45)   MFA_TRIES (3)   MFA_GRACE (3; 5 for sudo)   MFA_QUIET (0; 1 hides the info lines)
 #   MFA_MODE interactive|command   MFA_READY (regex)   MFA_USER (whose code, if not in the host or alias)
 #   MFA_PASSWORD_PROMPT (regex for the sudo prompt that asks for the password)   MFA_TELNET_TIMEOUT (120)
@@ -122,10 +131,10 @@ if {[lsearch -exact $argv --help] >= 0} { print_help; exit 0 }
 
 set mode ""
 set tag  ""
-if {![regexp {^(ssh|sudo|telnet)(-(.*))?$} $me -> mode -> tag]} {
+if {![regexp {^(ssh|sudo|telnet|ftp)(-(.*))?$} $me -> mode -> tag]} {
     set mode [lindex $argv 0]
-    if {[lsearch -exact {ssh sudo telnet} $mode] < 0} {
-        send_user "usage: net-login ssh|sudo|telnet ARGS...   (or call it as ssh-NAME, sudo-NAME, telnet-NAME)\n       net-login --help\n"
+    if {[lsearch -exact {ssh sudo telnet ftp} $mode] < 0} {
+        send_user "usage: net-login ssh|sudo|telnet|ftp ARGS...   (or call it as ssh-NAME, sudo-NAME, telnet-NAME, ftp-NAME)\n       net-login --help\n"
         exit 2
     }
     set argv [lrange $argv 1 end]
@@ -153,27 +162,40 @@ if {$mode eq "ssh"} {
         set argv [lrange $argv 1 end]
     }
 }
-if {[lsearch -exact {mfa netrc login local gui} $tag] >= 0} { set tag "" }
+if {[lsearch -exact {mfa netrc tickets login local gui} $tag] >= 0} { set tag "" }
 
 set alias_host ""; set alias_user ""; set alias_ready ""
+# the shortcuts that work with no aliases file (the file's own line for the same key wins)
+array set builtin_alias {
+    wwl            {whatwelove.org whatwelo Ready!}
+    default-telnet {cpvax}
+}
 proc read_alias {key} {
-    global alias_host alias_user alias_ready
-    set f [env_or MFA_ALIASES ~/.config/mfa/aliases]
-    if {[catch {open $f r} fh]} { return 0 }
+    global alias_host alias_user alias_ready builtin_alias
     set found 0
-    while {[gets $fh line] >= 0} {
-        set line [string trim $line]
-        if {$line eq "" || [string match "#*" $line]} continue
-        set w [regexp -all -inline {\S+} $line]
-        if {[lindex $w 0] eq $key && [llength $w] >= 2} {
-            set alias_host [lindex $w 1]
-            set alias_user [lindex $w 2]
-            set alias_ready [join [lrange $w 3 end] " "]
-            set found 1
-            break
+    set f [env_or MFA_ALIASES ~/.config/mfa/aliases]
+    if {![catch {open $f r} fh]} {
+        while {[gets $fh line] >= 0} {
+            set line [string trim $line]
+            if {$line eq "" || [string match "#*" $line]} continue
+            set w [regexp -all -inline {\S+} $line]
+            if {[lindex $w 0] eq $key && [llength $w] >= 2} {
+                set alias_host [lindex $w 1]
+                set alias_user [lindex $w 2]
+                set alias_ready [join [lrange $w 3 end] " "]
+                set found 1
+                break
+            }
         }
+        close $fh
     }
-    close $fh
+    if {!$found && [info exists builtin_alias($key)]} {
+        set w $builtin_alias($key)
+        set alias_host [lindex $w 0]
+        set alias_user [lindex $w 1]
+        set alias_ready [join [lrange $w 2 end] " "]
+        set found 1
+    }
     return $found
 }
 if {$tag ne ""} {
@@ -295,33 +317,36 @@ proc fetch_code {host user} {
     }
 }
 
-# the password for one of HOSTS (and USER): ~/.netrc, else ask (when someone is at the terminal) and remember to offer to save it
+# the password for one of HOSTS (and USER) for SCHEME (sudo, rdp): ~/.mu-tickets, else ask (when someone is at the terminal) and
+# remember to offer to save it
 set save_pending {}
-proc get_password {hosts user} {
+proc tickets_file {} { return [env_or MFA_TICKETS ~/.mu-tickets] }
+proc get_password {scheme hosts user} {
     global save_pending
     foreach h $hosts {
-        set cred [netrc_lookup $h $user]
-        if {$cred eq ""} { set cred [netrc_lookup $h] }
+        set cred [tickets_lookup $scheme $h $user]
+        if {$cred eq ""} { set cred [tickets_lookup $scheme $h] }
         if {$cred ne ""} { return [lindex $cred 1] }
     }
     set h [lindex $hosts 0]
-    if {![can_prompt]} { fail "no entry for $h in [env_or {MFA_NETRC NETRC} ~/.netrc] (machine $h login USER password SECRET)" } ;# allowlist secret
-    send_user "[env_or MFA_NAME net-login]: ~/.netrc has no entry for $h.\n"
+    if {![can_prompt]} { fail "no entry for $h in [tickets_file] ($scheme://LOGIN:SECRET@$h)" } ;# allowlist secret
+    send_user "[env_or MFA_NAME net-login]: [tickets_file] has no entry for $h ($scheme://).\n"
     set pw [ask "password for $user on $h (not shown): " 1]
     if {$pw eq ""} { fail "no password given" } ;# allowlist secret
-    set save_pending [list $h $user $pw]
+    set save_pending [list $scheme $h $user $pw]
     return $pw
 }
 
-# once a password has worked: offer to keep it in ~/.netrc (backup first, 3 newest kept, mode 600)
-proc offer_save_netrc {} {
+# once a password has worked: offer to keep it in ~/.mu-tickets (backup first, 3 newest kept, mode 600).  The line goes after
+# the auth block, so `auth render tickets` leaves it alone; the vault is the place to keep it for good (auth set SCHEME@HOST LOGIN)
+proc offer_save_ticket {} {
     global save_pending
     if {$save_pending eq ""} return
-    lassign $save_pending h u pw
+    lassign $save_pending scheme h u pw
     set save_pending {}
-    set a [ask "Save it in ~/.netrc so it is answered from now on? \[Y/n\] "]
+    set a [ask "Save it in [tickets_file] so it is answered from now on? \[Y/n\] "]
     if {[regexp {^[Nn]} $a]} { send_user "not saved (used for this run only)\n"; return }
-    set f [file normalize [env_or {MFA_NETRC NETRC} ~/.netrc]]
+    set f [file normalize [tickets_file]]
     set stamp [clock format [clock seconds] -format %Y%m%d-%H%M%S]
     if {[file exists $f]} {
         set bakdir [file join [file dirname $f] BAK]
@@ -337,8 +362,7 @@ proc offer_save_netrc {} {
         set rd [open $f r]; seek $rd -1 end; set last [read $rd 1]; close $rd
         if {$last ne "\n"} { puts $fh "" }
     }
-    regsub -all {[\\"]} $pw {\\&} esc
-    puts $fh "machine $h login $u password \"$esc\"" ;# allowlist secret
+    puts $fh "$scheme://[url_encode $u]:[url_encode $pw]@$h" ;# allowlist secret
     close $fh
     catch {exec chmod 600 $f}
     send_user "saved in $f\n"
@@ -369,76 +393,90 @@ proc first_word_index {words} {
     return -1
 }
 
-# ---- ~/.netrc ---------------------------------------------------------------------------------------------------------
-# returns {login password} for HOST (exact, then the short name, then "default"); LOGIN, if given, picks among several
-proc netrc_lookup {host {want_login ""}} {
-    set f [env_or {MFA_NETRC NETRC} ~/.netrc]
+# ---- ~/.mu-tickets ----------------------------------------------------------------------------------------------------
+# percent-decoding / -encoding of the LOGIN and PASSWORD parts of a ticket URL (as Python's urllib quote(s, safe="") writes them)
+proc url_decode {s} {
+    set out ""
+    set n [string length $s]
+    for {set i 0} {$i < $n} {incr i} {
+        set c [string index $s $i]
+        if {$c eq "%" && $i + 2 < $n && [regexp {^[0-9A-Fa-f]{2}$} [string range $s [expr {$i + 1}] [expr {$i + 2}]]]} {
+            append out [binary format c 0x[string range $s [expr {$i + 1}] [expr {$i + 2}]]]
+            incr i 2
+        } else {
+            append out [encoding convertto utf-8 $c]
+        }
+    }
+    return [encoding convertfrom utf-8 $out]
+}
+
+proc url_encode {s} {
+    set out ""
+    foreach b [split [encoding convertto utf-8 $s] ""] {
+        if {[string match {[A-Za-z0-9_.~-]} $b]} {
+            append out $b
+        } else {
+            scan $b %c v
+            append out [format %%%02X [expr {$v & 255}]]
+        }
+    }
+    return $out
+}
+
+# returns {login password} for HOST from the ticket lines  SCHEME://LOGIN:PASSWORD@HOST[:PORT]  (a line with the scheme * serves any  # allowlist secret
+# scheme).  The full host name is tried first, then the short one (cpbee = cpbee.cmnet); within each, the line for SCHEME first.
+# LOGIN, if given, picks among several.  Lines that are not tickets, and # comments, are skipped.
+proc tickets_lookup {scheme host {want_login ""}} {
+    set f [tickets_file]
     if {[catch {open $f r} fh]} { return {} }
     set text [read $fh]
     close $fh
     if {![catch {file attributes $f -permissions} perm] && ($perm & 0077) && $::tcl_platform(platform) eq "unix"} {
         info_line "warning: $f is readable by others (chmod 600 $f)"
     }
-    # split into words ("double quoted" ones may hold spaces; \" and \\ escape); lines starting with # are comments; macdef runs to a blank line
-    set toks {}
-    set inmacdef 0
-    foreach line [split $text "\n"] {
-        set line [string trimright $line "\r"]
-        if {$inmacdef} { if {[string trim $line] eq ""} { set inmacdef 0 }; continue }
-        if {[regexp {^\s*#} $line]} continue
-        set i 0; set n [string length $line]
-        while {$i < $n} {
-            set c [string index $line $i]
-            if {[string is space $c]} { incr i; continue }
-            if {$c eq "\""} {
-                incr i; set w ""
-                while {$i < $n && [string index $line $i] ne "\""} {
-                    if {[string index $line $i] eq "\\" && $i + 1 < $n} { incr i }
-                    append w [string index $line $i]; incr i
-                }
-                incr i
-            } else {
-                set j $i
-                while {$j < $n && ![string is space [string index $line $j]]} { incr j }
-                set w [string range $line $i [expr {$j - 1}]]
-                set i $j
-            }
-            lappend toks $w
-            if {$w eq "macdef"} { set inmacdef 1; break }
-        }
-    }
-    # entries: machine X / default, then login, password, account words
     set entries {}
-    set cur {}
-    set k 0
-    while {$k < [llength $toks]} {
-        set t [lindex $toks $k]
-        switch -- $t {
-            machine { if {$cur ne ""} { lappend entries $cur }; set cur [list machine [lindex $toks [incr k]]] }
-            default { if {$cur ne ""} { lappend entries $cur }; set cur [list machine *default*] }
-            login - password - account { lappend cur $t [lindex $toks [incr k]] }
-            macdef { incr k }
-        }
-        incr k
+    foreach line [split $text "\n"] {
+        set line [string trim $line]
+        if {$line eq "" || [string index $line 0] eq "#"} continue
+        if {![regexp {^([A-Za-z*][A-Za-z0-9+.*-]*)://([^:@/]*):([^@/]*)@([^:/]+)} $line -> s l p h]} continue
+        lappend entries [list [string tolower $s] [url_decode $l] [url_decode $p] [string tolower $h]]
     }
-    if {$cur ne ""} { lappend entries $cur }
+    set host [string tolower $host]
     set short [lindex [split $host .] 0]
-    foreach round {exact short default} {
-        foreach e $entries {
-            array unset d; array set d {login "" password ""}
-            array set d $e
-            set m $d(machine)
-            switch -- $round {
-                exact   { set hit [expr {$m eq $host}] }
-                short   { set hit [expr {$m eq $short || [lindex [split $m .] 0] eq $short}] }
-                default { set hit [expr {$m eq "*default*"}] }
+    set rounds {exact}
+    if {![regexp {^[0-9.]+$|:} $host]} { lappend rounds short }      ;# an IP address has no short name
+    foreach round $rounds {
+        foreach sch [list [string tolower $scheme] *] {
+            foreach e $entries {
+                lassign $e s l p h
+                if {$s ne $sch} continue
+                if {$round eq "exact"} { set hit [expr {$h eq $host}] } else { set hit [expr {[lindex [split $h .] 0] eq $short}] }
+                if {!$hit} continue
+                if {$want_login ne "" && $l ne $want_login} continue
+                return [list $l $p]
             }
-            if {!$hit} continue
-            if {$want_login ne "" && $d(login) ne $want_login} continue
-            return [list $d(login) $d(password)]
         }
     }
     return {}
+}
+
+# the login and password for HOST for a login that is typed in (telnet, ftp): ~/.mu-tickets, else asked for (someone at the
+# terminal) and remembered for the offer to save it
+proc ticket_login {scheme host} {
+    global save_pending
+    set cred [tickets_lookup $scheme $host]
+    if {$cred eq ""} {
+        if {![can_prompt]} { fail "no entry for $host in [tickets_file] ($scheme://LOGIN:SECRET@$host)" } ;# allowlist secret
+        send_user "[env_or MFA_NAME net-login]: [tickets_file] has no entry for $host ($scheme://).\n"
+        set tl [ask "login on $host: "]
+        if {$tl eq ""} { fail "no login given" }
+        set tp [ask "password for $tl on $host (not shown): " 1]
+        if {$tp eq ""} { fail "no password given" } ;# allowlist secret
+        set cred [list $tl $tp]
+        set save_pending [list $scheme $host $tl $tp]
+    }
+    if {[lindex $cred 0] eq ""} { fail "the $scheme:// entry for $host in [tickets_file] has no login" }
+    return $cred
 }
 
 # ---- telnet -----------------------------------------------------------------------------------------------------------
@@ -458,19 +496,7 @@ if {$mode eq "telnet"} {
         }
     }
     if {[llength $words] > 0} { set port [lindex $words 0] }
-    set cred [netrc_lookup $host]
-    if {$cred eq ""} {
-        if {![can_prompt]} { fail "no entry for $host in [env_or {MFA_NETRC NETRC} ~/.netrc]" }
-        send_user "$me: ~/.netrc has no entry for $host.\n"
-        set tl [ask "login on $host: "]
-        if {$tl eq ""} { fail "no login given" }
-        set tp [ask "password for $tl on $host (not shown): " 1]
-        if {$tp eq ""} { fail "no password given" } ;# allowlist secret
-        set cred [list $tl $tp]
-        set save_pending [list $host $tl $tp]
-    }
-    lassign $cred login pw
-    if {$login eq ""} { fail "the ~/.netrc entry for $host has no login" }
+    lassign [ticket_login telnet $host] login pw
     set timeout $ttimeout
     log_user 1                                 ;# show the connect/login dialogue as it happens (the password is not echoed)
     spawn -noecho $telnet $host $port
@@ -492,10 +518,63 @@ if {$mode eq "telnet"} {
     set timeout 5
     expect {
         -re {(?i)welcome|last (interactive )?login|[$#>] ?$|incorrect|failure|invalid} {
-            if {![regexp -nocase {incorrect|failure|invalid} $expect_out(0,string)]} { offer_save_netrc }
+            if {![regexp -nocase {incorrect|failure|invalid} $expect_out(0,string)]} { offer_save_ticket }
         }
-        timeout { offer_save_netrc }
+        timeout { offer_save_ticket }
         eof     { catch {wait}; exit 0 }
+    }
+    catch {
+        trap {
+            catch {
+                set rows [stty rows]
+                set cols [stty columns]
+                stty rows $rows columns $cols < $spawn_tty
+            }
+        } WINCH
+    }
+    interact
+    catch {wait} result
+    exit [expr {[llength $result] >= 4 ? [lindex $result 3] : 0}]
+}
+
+# ---- ftp --------------------------------------------------------------------------------------------------------------
+# ftp -n (no auto-login, so ~/.netrc is never read), then  user LOGIN  and the password at ftp's own "Password:" prompt
+if {$mode eq "ftp"} {
+    set ftp [env_or MFA_FTP ftp]
+    set ttimeout [env_or MFA_FTP_TIMEOUT 120]
+    set opts {}
+    set words $argv
+    while {[llength $words] && [string match -* [lindex $words 0]]} { lappend opts [lindex $words 0]; set words [lrange $words 1 end] }
+    set host $alias_host
+    if {$host eq ""} {
+        if {[llength $words] == 0} { send_user "usage: $me \[ftp options\] HOST \[PORT\]\n"; exit 2 }
+        set host [lindex $words 0]; set words [lrange $words 1 end]
+    }
+    lassign [ticket_login ftp $host] login pw
+    set timeout $ttimeout
+    log_user 1                                 ;# show the connect/login dialogue as it happens (the password is not echoed)
+    spawn -noecho $ftp -n {*}$opts $host {*}[lrange $words 0 0]
+    set spawn_tty $spawn_out(slave,name)
+    expect {
+        -re {ftp> ?$} { }
+        timeout { fail "timed out after ${ttimeout}s waiting for the ftp prompt" }
+        eof     { fail "connection closed by the remote host" }
+    }
+    send -- "user $login\r"
+    expect {
+        -re {[Pp]assword:} { }
+        timeout { fail "timed out after ${ttimeout}s waiting for the second prompt" }
+        eof     { fail "connection closed by the remote host" }
+    }
+    send -- "$pw\r"
+    set pw ""
+    # the server's answer (230 = in, 530 = refused) shows before the ftp> prompt; host specific, so never fatal
+    set timeout 10
+    expect {
+        -re {(^|\n)230[ -]} { offer_save_ticket }
+        -re {(^|\n)(530|4[0-9][0-9]|5[0-9][0-9])[ -]|[Ll]ogin (incorrect|failed)} { }
+        timeout { }
+        eof     { catch {wait}; exit 1 }
     }
     catch {
         trap {
@@ -584,17 +663,17 @@ proc x_untrusted_ok {} {
 }
 
 # Remote Desktop to a Windows host.  Windows and WSL: mstsc through a temporary .rdp file and a short-lived Windows stored credential
-# (cmdkey) made from the password in ~/.netrc; elsewhere xfreerdp (the password goes to it on stdin); macOS: the rdp:// URL.  Exits.
+# (cmdkey) made from the password in ~/.mu-tickets (rdp://); elsewhere xfreerdp (the password goes to it on stdin); macOS: the rdp:// URL.  Exits.
 proc rdp_launch {host user words} {
     global me
     set platform [detect_platform]
     set short [lindex [split $host .] 0]
     set dry [expr {[env_or MFA_DRY 0] eq "1"}]
     if {$user eq ""} {
-        set cred [netrc_lookup $host]
+        set cred [tickets_lookup rdp $host]
         set user [expr {$cred ne "" ? [lindex $cred 0] : [expr {[catch {exec id -un} u] ? "" : $u}]}]
     }
-    set pw [get_password [list $host] $user]
+    set pw [get_password rdp [list $host] $user]
     set acct [expr {[regexp {[\\@]} $user] ? $user : "$short\\$user"}]
     if {$platform eq "windows" || $platform eq "wsl"} {
         set mstsc [env_or MFA_MSTSC mstsc.exe]
@@ -624,7 +703,7 @@ proc rdp_launch {host user words} {
         set rc [catch {exec $mstsc $winpath <@stdin >@stdout 2>@stderr} err]
         if {!$have} { catch {exec $cmdkey /delete:$target} }
         file delete $rdpfile
-        if {!$rc} { offer_save_netrc }
+        if {!$rc} { offer_save_ticket }
         exit 0
     }
     if {$::tcl_platform(os) eq "Darwin"} {
@@ -642,7 +721,7 @@ proc rdp_launch {host user words} {
         timeout {}
         eof { catch {wait}; exit 1 }
     }
-    offer_save_netrc
+    offer_save_ticket
     interact
     catch {wait} result
     exit [expr {[llength $result] >= 4 ? [lindex $result 3] : 0}]
@@ -772,7 +851,7 @@ if {$mode eq "sudo" && $local && $platform eq "wsl" && $gui} {
     run_through [list bash -c {cd "$1" && shift && exec "$@"} _ [env_or MFA_WIN_CWD /mnt/c] [env_or MFA_RUNAS_CLIENT /mnt/c/dos/RunAsAdminClient.exe] {*}$words]
 }
 
-# already root on this machine: nothing to answer, so run the command itself (no spawn, no netrc, no code)
+# already root on this machine: nothing to answer, so run the command itself (no spawn, no ticket, no code)
 if {$mode eq "sudo" && $local && !$winssh} {
     if {[catch {exec id -u} myuid]} { set myuid -1 }
     if {[env_or MFA_UID $myuid] eq "0"} {
@@ -803,11 +882,11 @@ if {$mode eq "sudo"} {
         }
         set cmdmode [sudo_is_command $post]
     }
-    # sudo prompts for the login of the account on the host; the netrc entry is looked up by host (and that login).  A missing
+    # sudo prompts for the login of the account on the host; the sudo:// ticket is looked up by host (and that login).  A missing
     # entry is not an error yet: it is asked for if a password prompt actually comes.  allowlist secret
     foreach h $pw_hosts {
-        set cred [netrc_lookup $h $user]
-        if {$cred eq ""} { set cred [netrc_lookup $h] }
+        set cred [tickets_lookup sudo $h $user]
+        if {$cred eq ""} { set cred [tickets_lookup sudo $h] }
         if {$cred ne ""} { set sudo_pw [lindex $cred 1]; if {$user eq ""} { set user [lindex $cred 0] }; break }
     }
 } else {
@@ -864,7 +943,7 @@ expect {
     -re $pw_prompt {
         if {$mode ne "sudo"} { exp_continue }
         if {$last_sent eq "pw"} { give_up "sudo password rejected" } ;# allowlist secret
-        if {$sudo_pw eq ""} { set sudo_pw [get_password $pw_hosts $user] }
+        if {$sudo_pw eq ""} { set sudo_pw [get_password sudo $pw_hosts $user] }
         set last_sent pw
         send -- "$sudo_pw\r"
         if {$phase eq "login"} { set timeout $grace }
@@ -900,7 +979,7 @@ expect {
 }
 
 # the login worked: if a password was asked for, offer to keep it
-offer_save_netrc
+offer_save_ticket
 
 # keep the remote terminal size in step with this window (only when there is a terminal)
 catch {

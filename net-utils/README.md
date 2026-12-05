@@ -8,7 +8,7 @@ docstring at the top of the file. Python 3 and bash only; they run on Linux, mac
 |---|---|
 | [auth](auth) | password vault on cpbee |
 | [identity](identity) | who is who: the logins a person uses on each service (no secrets) |
-| [net-login](net-login) | one script for `ssh-mfa`, `sudo-mfa` and `telnet-netrc`: logs in and answers the password / one-time-code prompts (mode = the name it is called by) |
+| [net-login](net-login) | one script for `ssh-mfa`, `sudo-mfa`, `ssh-wwl`, `telnet-netrc` and `ftp-tickets`: logs in and answers the password / one-time-code prompts (mode = the name it is called by) |
 | [get_mfa_code.py](get_mfa_code.py) | the current one-time code (TOTP) for a host, from the vault or a token file; used by `net-login` |
 | [mfa-seed](mfa-seed) | `auth seed` plus a check: makes your one-time-code seed in the vault, shows it as a QR code for a phone app, and verifies the first code |
 | [qr-show](qr-show) | draw a QR code in the terminal (ANSI colours, or sixel); pure Python, no packages |
@@ -24,7 +24,7 @@ docstring at the top of the file. Python 3 and bash only; they run on Linux, mac
 secrets. `auth` holds the **secrets** for those logins. A record in `auth` is `SCHEME@HOST LOGIN -> secret`;
 when you leave the login out of `auth get`, it asks `identity` for the login of the current person on that
 scheme and host. `auth check` compares the two lists and reports a record with no identity line and the reverse.
-`auth render` then writes the vault's passwords into the old files (`~/.mu-tickets`, `~/.netrc`), so the tools
+`auth render` then writes the vault's passwords into the old files (`~/.mu-tickets`, `~/.netrc`; net-login and ftp-tickets read only the tickets), so the tools
 that read those files keep working.
 
 ## auth
@@ -154,15 +154,17 @@ script looks at the name it was called by:
 | call | what it does |
 |---|---|
 | `ssh-mfa HOST [ssh options] [command]` | ssh; answers the host's `Token:` / `Verification code:` prompt with a fresh code from `get_mfa_code.py HOST` |
-| `sudo-mfa HOST [ssh options] [sudo args]` | `ssh -t HOST sudo ...`; answers sudo's password from `~/.netrc` and its code prompt from `get_mfa_code.py` (no sudo args: `sudo -i`) |
+| `sudo-mfa HOST [ssh options] [sudo args]` | `ssh -t HOST sudo ...`; answers sudo's password from `~/.mu-tickets` (`sudo://`) and its code prompt from `get_mfa_code.py` (no sudo args: `sudo -i`) |
 | `sudo-mfa --local [sudo args]` | the same for `sudo` on **this** machine, no ssh (also: the name `sudo-local`, `MFA_LOCAL=1`, or this machine's own name or `localhost` as the host). On Windows/Cygwin it elevates instead, see below |
 | `sudo-gui COMMAND` (or `sudo-mfa --gui`) | Windows only: run a GUI program elevated through `RunAsAdminClient.exe` |
-| `telnet-netrc [HOST [PORT]]` | telnet; answers `login:`/`Username:` and `Password:` from `~/.netrc` (the VAX works) |
+| `telnet-netrc [HOST [PORT]]` (also `telnet-tickets`) | telnet; answers `login:`/`Username:` and `Password:` from `~/.mu-tickets` (`telnet://`; the VAX works). The name keeps its old spelling; `~/.netrc` is no longer read |
+| `ftp-tickets [ftp options] HOST [PORT]` | `ftp -n`, then `user LOGIN` and the password at ftp's own prompt, from `~/.mu-tickets` (`ftp://`); then you have the `ftp>` prompt |
+| `ssh-wwl [ssh options] [command]` | `ssh-mfa` to the webhost (whatwelove.org, login whatwelo): the token prompt is answered with a fresh code from the vault (`auth totp`), or the token file. The shortcut is built in; it replaces the old standalone script in `~/bin` |
 
 Any name starting with `ssh-`, `sudo-` or `telnet-` works. A name with another label is a shortcut from
-`~/.config/mfa/aliases` (`KEY HOST [USER [READY-REGEX]]`): `ssh-wwl` with the line `wwl whatwelove.org whatwelo Ready!` is
-the old `ssh-wwl`; `default-telnet cpvax` is what `telnet-netrc` uses with no host. Without a recognised name:
-`net-login ssh|sudo|telnet ...`. More links: `make install MFA_LINKS="ssh-mfa sudo-mfa telnet-netrc ssh-wwl"`.
+`~/.config/mfa/aliases` (`KEY HOST [USER [READY-REGEX]]`): the lines `wwl whatwelove.org whatwelo Ready!` (`ssh-wwl`) and
+`default-telnet cpvax` (what `telnet-netrc` uses with no host) are built in; a line in the file with the same key wins. Without a recognised name:
+`net-login ssh|sudo|telnet|ftp ...`. More links: `make install MFA_LINKS="ssh-mfa sudo-mfa telnet-netrc ssh-wwl sudo-cpbee"`.
 
 `get_mfa_code.py HOST [USER]` asks the vault first (`auth totp HOST [USER]`, record kind `totp`), then a token file
 (`$MFA_TOKENS`, `~/.config/mfa/tokens.json`; shapes `{"HOST": "SECRET"}`, `{"HOST": {"USER": "SECRET"}}` and the old
@@ -176,14 +178,14 @@ and telnet; needs `expect`).
 ### Doing it for you: password, code, vault
 
 In every mode and on every platform, `net-login` does the password, one-time-code and vault steps itself: the password comes
-from `~/.netrc`, the code from the vault (`get_mfa_code.py`). When someone is at the terminal and something is missing, it asks
+from `~/.mu-tickets`, the code from the vault (`get_mfa_code.py`). When someone is at the terminal and something is missing, it asks
 and fixes it instead of failing:
 
 | missing | what it does |
 |---|---|
 | the vault is locked | runs `ssh -t cpbee auth unlock` (you type the passphrase), then carries on |
 | no code seed for the host | offers `mfa-seed HOST USER` (makes the seed, shows it once for a phone app) |
-| no `~/.netrc` entry | asks for the password (not shown); once it has worked it offers to save it in `~/.netrc` (mode 600; the old file goes to `~/BAK`, 3 newest kept). `telnet-netrc` asks for the login too |
+| no `~/.mu-tickets` entry | asks for the password (not shown); once it has worked it offers to save it in `~/.mu-tickets` as a `sudo://` (or `telnet://`, `ftp://`, `rdp://`) line outside the auth block (mode 600; the old file goes to `~/BAK`, 3 newest kept). `telnet-netrc` and `ftp-tickets` ask for the login too. To keep it in the vault instead: `auth set sudo@HOST LOGIN`, then `auth render tickets` |
 
 `MFA_NO_PROMPT=1` (cron, scripts) turns all asking off: it then fails with a clear message.
 
@@ -235,7 +237,7 @@ then prints "No xauth data; using fake authentication data", which is expected w
 `X11Forwarding yes`) needs both; the remote side needs the program you want, for example `x11-apps` for `xeyes`.
 
 **Remote Desktop.** On Windows and in WSL it writes a temporary `.rdp` file and opens `mstsc` on it; the Windows password for
-`HOST\USER` comes from `~/.netrc` (or is asked for, and offered for saving) and is given to mstsc through a short-lived Windows
+`HOST\USER` comes from `~/.mu-tickets` (`rdp://`; or is asked for, and offered for saving) and is given to mstsc through a short-lived Windows
 stored credential (`cmdkey /generate:TERMSRV/HOST`, deleted when mstsc ends; a credential for that host that already exists is
 left alone). Elsewhere it uses `xfreerdp` with the password on stdin (macOS: the `rdp://` URL, which asks for it). `MFA_DRY=1`
 shows what would run, the password hidden. Things to know: the target must run RDP (Windows Pro or Enterprise; Home cannot, <!-- allowlist secret -->
@@ -247,7 +249,7 @@ console of that machine.
 **WSL** is a Linux machine for `net-login`: it needs `expect`, python3 and ssh (`apt install expect`), and `make install` or the
 copies of `auth`, `identity`, `net-login`, `get_mfa_code.py`, `mfa-seed` and `qr-show` in `/usr/local/bin` with the four links. Then:
 
-* `sudo-mfa --local`, `ssh-mfa`, `telnet-netrc` work as on Linux (the distro's own `sudo`; password from the distro's `~/.netrc`; code
+* `sudo-mfa --local`, `ssh-mfa`, `telnet-netrc` work as on Linux (the distro's own `sudo`; password from the distro's `~/.mu-tickets`; code
   from the vault over ssh).
 * **Windows administrator rights** from inside WSL: `sudo-gui COMMAND` (or `sudo-mfa --gui`): the same vault gate as on Windows, then
   `/mnt/c/dos/RunAsAdminClient.exe` through WSL's interop, started from `/mnt/c` (the client sends its working directory to the server,
@@ -261,7 +263,7 @@ copies of `auth`, `identity`, `net-login`, `get_mfa_code.py`, `mfa-seed` and `qr
 * Detection: `/proc/version` mentions Microsoft, or `WSL_DISTRO_NAME` is set; `MFA_PLATFORM=wsl|windows|unix` overrides.
 
 **Virtual machines** need nothing special. A Linux guest is a Linux machine and a Windows guest a Windows one (Cygwin, `expect`; RunAsAdmin for
-GUI elevation). The guest must reach cpbee over ssh (NAT often hides the LAN name), and a cloned image carries its `~/.netrc`, ssh keys and
+GUI elevation). The guest must reach cpbee over ssh (NAT often hides the LAN name), and a cloned image carries its `~/.mu-tickets`, ssh keys and
 any local seed with it. One LAN seed serves them all; list each guest in `identity` if you want its administrators audited.
 
 ## sudo needs a code on cpbee
@@ -288,7 +290,7 @@ APPLY=1 net-utils/cpbee-sudo-mfa-setup.sh       # does it
 ```
 
 It asks for what is missing (it unlocks the vault, asks for your sudo password and checks it before changing anything,
-and offers to save it in `~/.netrc`). Then: installs `libpam-google-authenticator`; makes the seed; backs up
+and offers to save it in `~/.mu-tickets`). Then: installs `libpam-google-authenticator`; makes the seed; backs up
 `/etc/pam.d/sudo` to `/etc/pam.d/BAK/sudo.STAMP` (3 newest kept) and adds the line; starts a root-owned 5-minute
 timer that puts the backup back **unless** step 3 confirms; runs `sudo-mfa cpbee` to prove password and code both
 work; and only then writes `PermitRootLogin no` to `/etc/ssh/sshd_config.d/20-no-root-login.conf` (`sshd -t`, reload,
@@ -305,12 +307,12 @@ ssh -t cpbee sudo ...                # by hand: type the password, then the code
 auth totp cpbee chris                # the current code (vault unlocked)
 ```
 
-`sudo-mfa` reads the password from `~/.netrc` (`machine cpbee login chris password ...`) and the code from
+`sudo-mfa` reads the password from `~/.mu-tickets` (`sudo://chris:PASSWORD@cpbee`, percent-encoded) and the code from <!-- allowlist secret -->
 `get_mfa_code.py` (vault first). Run **on cpbee** it needs both there: a `machine cpbee ...` line in cpbee's own
-`~/.netrc`, and the vault unlocked (`auth totp cpbee chris` works directly on cpbee). The local mode takes the host
+`~/.mu-tickets` (`sudo://`), and the vault unlocked (`auth totp cpbee chris` works directly on cpbee). The local mode takes the host
 name from `hostname -s` and the login from `id -un`, and runs `sudo` itself (`MFA_SUDO` to name another). If you are
 already root, there is nothing to answer: `sudo-mfa --local CMD ...` just runs the command (and `sudo-mfa --local -u bob CMD`
-or no arguments runs plain `sudo` with them), with no `~/.netrc` line and no code needed. To run several root commands, use one shell or one `sh -c '...'`: a second
+or no arguments runs plain `sudo` with them), with no `~/.mu-tickets` line and no code needed. To run several root commands, use one shell or one `sh -c '...'`: a second
 `sudo-mfa` within the same 30 seconds has to wait for the next code, because each code works once.
 
 **How long things last (cpbee, 6 hours on purpose, like the webhost's login state).**
@@ -323,9 +325,9 @@ or no arguments runs plain `sudo` with them), with no `~/.netrc` line and no cod
 
 Reloading gpg-agent (`gpgconf --reload gpg-agent`) locks the vault; unlock it again afterwards.
 
-**Limits.** `sudo-mfa --local` on cpbee puts the sudo password in cpbee's `~/.netrc` and gets the code from the vault
+**Limits.** `sudo-mfa --local` on cpbee puts the sudo password in cpbee's `~/.mu-tickets` and gets the code from the vault
 there, so while the vault is unlocked anything running as `chris` on cpbee can become root with it: on cpbee the code only
-keeps out someone who has the ssh key but not the vault passphrase and cannot read `~/.netrc`. Use it on cpbee for
+keeps out someone who has the ssh key but not the vault passphrase and cannot read `~/.mu-tickets`. Use it on cpbee for
 convenience, not as a second barrier. While the vault is unlocked, anything running as `chris` on cpbee can read the seed through `auth`, so the
 code is a real second factor only against someone who has the ssh key but not the vault passphrase. For full strength keep
 the seed only in a phone app (`PHONE=1`) and remove it from the vault (`auth remove 2fa@cpbee chris`); `sudo-mfa` then
