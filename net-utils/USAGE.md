@@ -10,7 +10,8 @@ every option, and [README.md](README.md) has the overview.
 - Writing to it needs no passphrase. **Reading it does**, and that is what "unlock" means.
 - On any other machine, `auth` runs `ssh cpbee auth ...`; nothing is stored on the client.
 - The old files (`~/.mu-tickets`, `~/.netrc`) are **generated** from the vault by `auth render`.
-- The tools (tvmail, tvchat, tvcal, tvcontacts, ftp ...) still read those files. They do not talk to the vault.
+- The tv apps (tvmail, tvchat, tvcal, tvcontacts) can ask the vault directly with `password_cmd` (see below) and read the
+  files only as a fallback. Tools that can read nothing else (Mailutils, ftp ...) still read the generated files.
 
 ## How often do I unlock the vault?
 
@@ -81,12 +82,13 @@ the rest of the file stays yours.
 
 ## How do systems get a password?
 
-There is **no SSO, no export, no shim, no agent socket** today. Three ways exist, in order of how much they
+There is **no SSO, no export and no agent socket** today. Four ways exist, in order of how much they
 are used:
 
 | Way | How it works | Used by |
 |---|---|---|
-| **1. Rendered files** (the default) | `auth render` writes `~/.mu-tickets` / `~/.netrc` (mode 600) from the vault. The tool reads its usual file. | tvmail, tvchat, tvcal, tvcontacts, Mailutils, ftp/telnet to the VAX, Delta Chat's smtp login |
+| **1. Rendered files** | `auth render` writes `~/.mu-tickets` / `~/.netrc` (mode 600) from the vault. The tool reads its usual file. | Mailutils, ftp/telnet to the VAX, Delta Chat's smtp login, and the tv apps on a machine where `password_cmd` is not set |
+| **1b. `password_cmd`** | The app runs `auth get {scheme} {host} {user}` itself when it needs the password and keeps nothing on disk: `[auth] password_cmd = auth get {scheme} {host} {user}` in `tvmail.conf`, `tvcal.conf` or `tvchat.conf` (`$TVMAIL_PASSWORD_CMD` etc. for one run). A locked vault or a missing record falls through to the files. `tv-passwords-setup`, `tvmail/setup.sh` and Floyd's `!setup` set it when the vault holds the login (TUIs#80); on other machines it is off until one of them runs. | tvmail, tvchat, tvcal, tvcontacts |
 | **2. Ask the vault** | A script runs `auth get SCHEME HOST [LOGIN]` (prints the secret on stdout, exit 1 if none, 4 if locked) or `auth totp HOST` (prints the 6-digit code). Works from any machine over ssh. | `ssh-wwl` (TOTP for whatwelove.org; the old `get2fa_code.py` is its fallback) |
 | **2b. Askpass** | `auth-askpass` is one `SSH_ASKPASS` / `SUDO_ASKPASS` / `GIT_ASKPASS` program: it reads the prompt, then calls `auth get` (see the header of the file for the prompt-to-record table). `export SUDO_ASKPASS=$(command -v auth-askpass)`, then `sudo -A cmd`. | ssh, sudo, git |
 | **3. Type it** | `auth get` in your own terminal when you need a password once. | you |
@@ -107,8 +109,7 @@ Things to know:
 - **`auth ca [--out FILE]`** prints the LAN's CA file (public, no unlock): the Simple Inc Signing CA and Root CA, which every cpbee service's certificate (mail, Radicale, the Delta Chat gateway, IRC, web) chains to. Point a client's `cafile` at it instead of setting `verify = false`. It is `/etc/ssl/Simple_Inc/lan/lan-ca.pem` on cpbee (`$AUTH_CA_PATH` overrides; the old `~/.config/tvchat/cpbee-ca.pem` is the fallback). `--smtp` is still accepted and does nothing: port 587 chains to the same CA.
 - **The old Foo_Bar libraries and `~/.foo/bar` are retired (POSIX #11 Phase C, 2026-12-02):** the laptop's LAN shim (`shims/Foo_Bar_lan.php`), `netrc-to-tickets` and `auth import foo` were removed from this repo (they are in git history). `auth foo LABEL` and `auth bar LABEL LOGIN` stay: the webhost's deployed shim still speaks them.
 - **`auth-ftp HOST [options]`** and **`auth-telnet HOST [PORT]`** log in to the VAX (or any ftp/telnet host) from `auth get ftp|telnet HOST`: auth-ftp writes a private one-line `.netrc` in a mode-700 directory and removes it when ftp ends; auth-telnet answers `Username:` and `Password:` with expect. Store the login once: `auth set ftp,telnet@cpvax system`.
-- Planned, not built: `auth` called directly by the tv apps with the files as a
-  fallback (tracked in the GitHub issues, chrispollitt/POSIX#14).
+- Not done: retiring the rendered files on machines that use `password_cmd`. They stay as the fallback for now (POSIX#11 is closed; it covered the old stores, not these).
 
 ## Jobs: cron and Scheduled Tasks (the service tier)
 
