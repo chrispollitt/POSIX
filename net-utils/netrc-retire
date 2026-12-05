@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""netrc-retire [--apply] [--netrc FILE] [--tickets FILE]: get everything out of a ~/.netrc so that it can be deleted.
+
+Nothing reads ~/.netrc any more (net-login, ftp-tickets, auth and the tv apps use ~/.mu-tickets).  This looks at each
+machine / login / password entry in the netrc and tells you, by names only (never a secret), what happens to it:
+
+  covered   ~/.mu-tickets already has a line for that host (the short and the full name count as one) and login, with the
+            the same secret, nothing to do.  (`auth render tickets` puts the vault's ftp and telnet logins there.)
+  add       there is none: with --apply a ticket line is added after the auth block (a backup of the file first, 3 newest
+            kept in BAK/, mode 600).  The scheme is `sudo` when HOST is this machine (the old sudo-mfa --local entry), else
+            `*`, which serves sudo, telnet, ftp and rdp.
+  DIFFERS   there is a line for that host and login but with a different secret. Nothing is changed; you decide which is right.
+  skipped   a `default` entry or one with no login or secret.
+
+Without --apply it only shows the plan.  Afterwards it checks every entry again; when none is left to add or to decide
+(exit 0) the netrc is no longer needed and can be deleted by hand: this tool never deletes it.  Exit 1: something is left.
+Environment: NETRC_RETIRE_HOST (this machine's short name, for the test).
+"""
+import os
+import re
+import shutil
+import socket
+import sys
+import time
+from urllib.parse import quote, unquote
+
+TICKET = re.compile(r"^(?P<scheme>\*|[A-Za-z][\w+.-]*)://(?P<user>[^:@/]*):(?P<pw>[^@/]*)@(?P<host>[^:/\s]+)")  # allowlist secret
+
+
+def netrc_entries(text):
+    """[(machine, login, password)] from netrc text (quoted words, comments, macdef, the `default` entry as machine '(default)')."""
+    toks = []
+    in_macdef = False
+    for line in text.splitlines():
+        if in_macdef:
+            in_macdef = bool(line.strip())
+            continue
+        if line.lstrip().startswith("#"):
+            continue
+        for m in re.finditer(r'"((?:[^"\\]|\\.)*)"|(\S+)', line):
+            w = m.group(2) if m.group(2) is not None else re.sub(r"\\(.)", r"\1", m.group(1))
+            toks.append(w)
+            if w == "macdef":
+                in_macdef = True
+                break
+    out, cur, i = [], None, 0
+    while i < len(toks):
+        t = toks[i]
+        if t in ("machine", "default"):
+            if cur:
+                out.append(cur)
+            cur = {"machine": toks[i + 1] if t == "machine" and i + 1 < len(toks) else "(default)"}
+            i += 2 if t == "machine" else 1
+            continue
+        if cur is not None and t in ("login", "password", "account") and i + 1 < len(toks):
+            cur[t] = toks[i + 1]
+            i += 2
+            continue
+        i += 1
+    if cur:
+        out.append(cur)
+    return [(e["machine"], e.get("login", ""), e.get("password", "")) for e in out]
+
+
+def ticket_lines(text):
+    out = []
+    for ln in text.splitlines():
+        ln = ln.strip()
+        m = TICKET.match(ln) if ln and not ln.startswith("#") else None
+        if m:
+            out.append((m.group("scheme").lower(), unquote(m.group("user")), unquote(m.group("pw")), m.group("host").lower()))
+    return out
+
+
+def short(h):
+    h = h.lower()
+    return h if re.fullmatch(r"[0-9.]+|.*:.*", h) else h.split(".")[0]
+
+
+def classify(entries, tickets, me):
+    """[(state, machine, login, password, scheme)] state: covered | add | DIFFERS | skipped"""
+    res = []
+    for machine, login, pw in entries:
+        if machine == "(default)" or not login or not pw:
+            res.append(("skipped", machine, login, pw, ""))
+            continue
+        same = [t for t in tickets if short(t[3]) == short(machine) and t[1] == login]
+        if any(t[2] == pw for t in same):
+            res.append(("covered", machine, login, pw, ""))
+        elif same:
+            res.append(("DIFFERS", machine, login, pw, ""))
+        else:
+            res.append(("add", machine, login, pw, "sudo" if short(machine) == me else "*"))
+    return res
+
+
+def backup(path):
+    d = os.path.join(os.path.dirname(path), "BAK")
+    os.makedirs(d, exist_ok=True)
+    name = os.path.basename(path)
+    dst = os.path.join(d, "%s.%s" % (name, time.strftime("%Y%m%d-%H%M%S")))
+    shutil.copy2(path, dst)
+    olds = sorted((f for f in os.listdir(d) if f.startswith(name + ".")), key=lambda f: os.path.getmtime(os.path.join(d, f)), reverse=True)
+    for f in olds[3:]:
+        os.remove(os.path.join(d, f))
+    return dst
+
+
+def main(argv):
+    apply = False
+    netrc = os.path.expanduser("~/.netrc")
+    tickets = os.path.expanduser("~/.mu-tickets")
+    args = list(argv)
+    while args:
+        a = args.pop(0)
+        if a == "--apply":
+            apply = True
+        elif a == "--netrc" and args:
+            netrc = args.pop(0)
+        elif a == "--tickets" and args:
+            tickets = args.pop(0)
+        elif a in ("-h", "--help"):
+            print(__doc__)
+            return 0
+        else:
+            print("usage: netrc-retire [--apply] [--netrc FILE] [--tickets FILE]   (--help)", file=sys.stderr)
+            return 2
+    try:
+        with open(netrc, encoding="utf-8", errors="replace") as fh:
+            ntext = fh.read()
+    except FileNotFoundError:
+        print("%s does not exist: nothing to retire." % netrc)
+        return 0
+    try:
+        with open(tickets, encoding="utf-8", errors="replace") as fh:
+            ttext = fh.read()
+    except FileNotFoundError:
+        ttext = ""
+    me = os.environ.get("NETRC_RETIRE_HOST") or short(socket.gethostname())
+    entries = netrc_entries(ntext)
+    plan = classify(entries, ticket_lines(ttext), me)
+    if not plan:
+        print("%s has no entries: it can be deleted." % netrc)
+        return 0
+    print("%s -> %s   (this machine: %s)" % (netrc, tickets, me))
+    for state, machine, login, _pw, scheme in plan:
+        extra = "  as %s://" % scheme if state == "add" else ""
+        print("  %-8s %s  login %s%s" % (state, machine, login or "(none)", extra))
+    todo = [p for p in plan if p[0] == "add"]
+    if apply and todo:
+        new = ttext
+        if new and not new.endswith("\n"):
+            new += "\n"
+        for _s, machine, login, pw, scheme in todo:
+            new += "%s://%s:%s@%s\n" % (scheme, quote(login, safe=""), quote(pw, safe=""), machine)  # allowlist secret
+        if os.path.exists(tickets):
+            print("backup of the tickets file: %s" % backup(tickets))
+        tmp = "%s.tmp%d" % (tickets, os.getpid())
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(new)
+        os.replace(tmp, tickets)
+        os.chmod(tickets, 0o600)
+        print("added %d line%s to %s (mode 600)" % (len(todo), "" if len(todo) == 1 else "s", tickets))
+        with open(tickets, encoding="utf-8", errors="replace") as fh:
+            ttext = fh.read()
+        plan = classify(entries, ticket_lines(ttext), me)
+    left = [p for p in plan if p[0] in ("add", "DIFFERS")]
+    if left:
+        if not apply and any(p[0] == "add" for p in left):
+            print("Run again with --apply to add the lines marked add.")
+        if any(p[0] == "DIFFERS" for p in left):
+            print("DIFFERS: the ticket line and the netrc line have different secrets; fix whichever is old, then run again.")
+        return 1
+    print("Every entry is in %s (or has nothing to move): %s can be deleted." % (tickets, netrc))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

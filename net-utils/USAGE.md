@@ -9,7 +9,7 @@ every option, and [README.md](README.md) has the overview.
 - The vault is one gpg file on cpbee (`~/.local/share/auth/vault.gpg`), encrypted to the key `auth-vault`.
 - Writing to it needs no passphrase. **Reading it does**, and that is what "unlock" means.
 - On any other machine, `auth` runs `ssh cpbee auth ...`; nothing is stored on the client.
-- The old files (`~/.mu-tickets`, `~/.netrc`) are **generated** from the vault by `auth render`.
+- The old file `~/.mu-tickets` is **generated** from the vault by `auth render tickets`. `~/.netrc` is retired: nothing reads it, `auth render netrc` is gone, and `netrc-retire` moves what is left in one into `~/.mu-tickets` so you can delete it (see below).
 - The tv apps (tvmail, tvchat, tvcal, tvcontacts) can ask the vault directly with `password_cmd` (see below) and read the
   files only as a fallback. Tools that can read nothing else (Mailutils, ftp ...) still read the generated files.
 
@@ -63,7 +63,7 @@ Notes:
 - `--note TEXT` keeps a reminder with the record. `--kind` is `password` (default) or `totp`.
 - Matching ignores the port; `https@cpbee:5232` keeps `:5232` only for rendering.
 - Changing a secret keeps where the record came from: a record imported from the old `~/.foo` manager stays
-  out of every rendered file, and one imported from a netrc stays in the netrc (it is in the tickets too, with the scheme `*`).
+  out of every rendered file, and one imported from a netrc keeps the scheme `*` in the tickets.
 
 ### After a change: render
 
@@ -72,7 +72,6 @@ The tools do not see a new password until the files are regenerated:
 ```bash
 auth render tickets -n        # dry run: shows the plan, no secrets
 auth render tickets           # writes ~/.mu-tickets (mail, calendar, contacts, IRC, and the ftp/telnet/sudo/rdp logins that net-login reads); backs up the old one first
-auth render netrc             # writes ~/.netrc (ftp/telnet and the like)
 ```
 
 Run it on **each machine whose files should change** (laptop, and anyone else's account on cpbee). Each run
@@ -87,7 +86,7 @@ are used:
 
 | Way | How it works | Used by |
 |---|---|---|
-| **1. Rendered files** | `auth render` writes `~/.mu-tickets` / `~/.netrc` (mode 600) from the vault. The tool reads its usual file. | Mailutils, ftp/telnet to the VAX, Delta Chat's smtp login, and the tv apps on a machine where `password_cmd` is not set |
+| **1. Rendered file** | `auth render tickets` writes `~/.mu-tickets` (mode 600) from the vault. The tool reads its usual file. | Mailutils, ftp/telnet to the VAX (through `ftp-tickets` / `telnet-netrc`), Delta Chat's smtp login, and the tv apps on a machine where `password_cmd` is not set |
 | **1b. `password_cmd`** | The app runs `auth get {scheme} {host} {user}` itself when it needs the password and keeps nothing on disk: `[auth] password_cmd = auth get {scheme} {host} {user}` in `tvmail.conf`, `tvcal.conf` or `tvchat.conf` (`$TVMAIL_PASSWORD_CMD` etc. for one run). A locked vault or a missing record falls through to the files. `tv-passwords-setup`, `tvmail/setup.sh` and Floyd's `!setup` set it when the vault holds the login (TUIs#80); on other machines it is off until one of them runs. | tvmail, tvchat, tvcal, tvcontacts |
 | **2. Ask the vault** | A script runs `auth get SCHEME HOST [LOGIN]` (prints the secret on stdout, exit 1 if none, 4 if locked) or `auth totp HOST` (prints the 6-digit code). Works from any machine over ssh. | `ssh-wwl` (TOTP for whatwelove.org; the old `get2fa_code.py` is its fallback) |
 | **2b. Askpass** | `auth-askpass` is one `SSH_ASKPASS` / `SUDO_ASKPASS` / `GIT_ASKPASS` program: it reads the prompt, then calls `auth get` (see the header of the file for the prompt-to-record table). `export SUDO_ASKPASS=$(command -v auth-askpass)`, then `sudo -A cmd`. | ssh, sudo, git |
@@ -104,12 +103,13 @@ Things to know:
   entries for named commands.
 - **git:** `git config --global credential.helper auth` (the file `git-credential-auth` on the PATH) answers git from
   `auth get https HOST [LOGIN]`; store a token with `auth set https@github.com YOURLOGIN`.
-- **`auth render netrc|tickets --tmp`** writes a fresh file into a private directory (`$XDG_RUNTIME_DIR`, else `/dev/shm`, else the
+- **`auth render tickets --tmp`** writes a fresh file into a private directory (`$XDG_RUNTIME_DIR`, else `/dev/shm`, else the
   temp dir; mode 700) and prints its path as the last line, for tools that take a file name and should not leave one in `~`.
 - **`auth ca [--out FILE]`** prints the LAN's CA file (public, no unlock): the Simple Inc Signing CA and Root CA, which every cpbee service's certificate (mail, Radicale, the Delta Chat gateway, IRC, web) chains to. Point a client's `cafile` at it instead of setting `verify = false`. It is `/etc/ssl/Simple_Inc/lan/lan-ca.pem` on cpbee (`$AUTH_CA_PATH` overrides; the old `~/.config/tvchat/cpbee-ca.pem` is the fallback). `--smtp` is still accepted and does nothing: port 587 chains to the same CA.
 - **The old Foo_Bar libraries and `~/.foo/bar` are retired (POSIX #11 Phase C, 2026-12-02):** the laptop's LAN shim (`shims/Foo_Bar_lan.php`), `netrc-to-tickets` and `auth import foo` were removed from this repo (they are in git history). `auth foo LABEL` and `auth bar LABEL LOGIN` stay: the webhost's deployed shim still speaks them.
 - **`auth-ftp HOST [options]`** and **`auth-telnet HOST [PORT]`** log in to the VAX (or any ftp/telnet host) from `auth get ftp|telnet HOST`: auth-ftp writes a private one-line `.netrc` in a mode-700 directory and removes it when ftp ends; auth-telnet answers `Username:` and `Password:` with expect. Store the login once: `auth set ftp,telnet@cpvax system`.
 - **`sudo-mfa`, `ssh-wwl`, `telnet-netrc` and `ftp-tickets`** are all `net-login` (installed in `/usr/local/bin`, not `~/bin`) and read **`~/.mu-tickets`**, never `~/.netrc`: a line `sudo://LOGIN:PASSWORD@HOST` answers sudo's prompt, `telnet://` and `ftp://` the VAX's `Username:` / `Password:` (`ftp-tickets` runs `ftp -n`, so the `.netrc` of ftp itself is never read), `rdp://` a Remote Desktop login, and `*://` any of them; the short host name matches too. Put them there with `auth set sudo@cpbee chris` (or `ftp,telnet@cpvax system`) and `auth render tickets`; a tool that finds no line asks for the password and offers to save a line (outside the auth block, so a later render keeps it). `ssh-wwl` needs no password (the webhost wants a one-time code from the vault) and its shortcut is built in. <!-- allowlist secret -->
+- **Deleting `~/.netrc`:** nothing reads it any more, and `auth render netrc` is gone. `netrc-retire` shows (names only) what each entry of one would become, `netrc-retire --apply` adds the ones `~/.mu-tickets` lacks (the old sudo-mfa password of this machine becomes `sudo://`, anything else `*://`), and says when the file can be deleted; it never deletes it. Run `auth render tickets` first so the vault's ftp/telnet logins are already covered. The ftp of the system, if you still call it by hand, is replaced by `ftp-tickets` (or `auth-ftp`).
 - Not done: retiring the rendered files on machines that use `password_cmd`. They stay as the fallback for now (POSIX#11 is closed; it covered the old stores, not these).
 
 ## Jobs: cron and Scheduled Tasks (the service tier)
@@ -181,7 +181,7 @@ from cpbee's: a password changed in one is not changed in the other. <!-- allowl
 1. Change it on the service (mail account, Radicale, router ...).
 2. `ssh -t cpbee auth unlock` (if it is locked).
 3. `auth set SCHEME@HOST LOGIN` and type the new one.
-4. `auth render tickets` (and `netrc`) on every machine that uses it.
+4. `auth render tickets` on every machine that uses it.
 5. Try the tool. Delete the `.bak-*` files with `rm -i ~/.mu-tickets.bak-*`.
 
 ## identity: who is who
@@ -239,7 +239,7 @@ in `BAK/` beside the list. `configure-floyd.sh` takes Floyd's `admins =` from `i
 | `vault is locked or unreadable` / exit 4 | `ssh -t cpbee auth unlock` |
 | `ssh cpbee auth ...` fails | cpbee down, or no ssh key on this machine |
 | Mail says "no password for cpbee" | the tickets file lacks that host spelling: `auth render tickets` (it writes both `cpbee` and `cpbee.cmnet`) |
-| `bad toplevel token` in a netrc | a `#` comment in `~/.netrc`; Mailutils reads it as a word. `render netrc` writes none; delete the line |
+| `bad toplevel token` in a netrc | a `#` comment in a `~/.netrc`; Mailutils reads it as a word. Better: `netrc-retire`, then delete the file |
 | `auth set` says "the two did not match" | typed it differently twice; run again |
 | Wrong password rendered | `auth list SCHEME@HOST` to see the records; fix with `auth set`, then render | <!-- allowlist secret -->
 | Two records answer one lookup | the exact scheme wins over `*`; remove the one you do not want |
@@ -251,6 +251,6 @@ ssh -t cpbee auth unlock                      # once a day, when you will touch 
 auth list | auth get imaps cpbee | auth totp whatwelove.org
 auth set SCHEME@HOST LOGIN                    # add or change
 auth remove SCHEME@HOST LOGIN
-auth render tickets ; auth render netrc       # then the tools see it
+auth render tickets                      # then the tools see it
 auth check ; identity check
 ```

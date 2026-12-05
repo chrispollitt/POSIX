@@ -138,12 +138,13 @@ class T(unittest.TestCase):
         # the block is not re-imported as if it were the user's own file
         self.assertIn("0 to add", self.run_auth("import", "tickets", out_t)[1].split("\n")[-2] + "0 to add")
 
-        # render netrc: only ftp/telnet/* schemes
+        # render netrc is retired: refused, and no file is made
         out_n = self.put("netrc.out", "")
-        self.assertEqual(self.run_auth("render", "netrc", "--out", out_n)[0], 0)
-        txt = open(out_n).read()
-        self.assertIn("machine cpvax.cmnet login system password s3cr3t-vax", txt)  # allowlist secret
-        self.assertNotIn("cpbee", txt)
+        os.remove(out_n)
+        rc, out, err = self.run_auth("render", "netrc", "--out", out_n)
+        self.assertEqual(rc, 2)
+        self.assertIn("retired", out + err)
+        self.assertFalse(os.path.exists(out_n))
 
     def test_totp(self):
         self.fresh()
@@ -250,30 +251,6 @@ class T(unittest.TestCase):
         self.assertEqual(txt.count("BEGIN auth"), 1)
         self.assertIn("(unchanged)", self.run_auth("render", "tickets", "--out", f)[1])
 
-    def test_render_netrc_has_no_markers_and_replaces_its_own_lines(self):
-        self.fresh()
-        self.run_auth("set", "ftp@cpvax", "system", "--stdin", stdin="vax-pw\n")
-        self.run_auth("set", "imaps@cpbee", "chris", "--stdin", stdin="mail-pw\n")
-        old = ("# machine <hostname> login <username> password <pw>\n" "\n"  # allowlist secret
-               "machine other login u password p\n"
-               "machine cpvax login system password stale\n"  # allowlist secret
-               "# BEGIN auth (written by auth render; edit the vault, not this block)\n"
-               "machine cpvax.cmnet login system password stale2\n" "# END auth\n")  # allowlist secret
-        f = self.put("netrc.bare", old)
-        rc, out, err = self.run_auth("render", "netrc", "--out", f)
-        self.assertEqual(rc, 0, err)
-        txt = open(f).read()
-        self.assertNotIn("BEGIN", txt)                                            # Mailutils reads # as a word
-        self.assertNotIn("END auth", txt)
-        self.assertNotIn("stale", txt)
-        self.assertIn("machine other login u password p\n", txt)                  # foreign entries stay
-        self.assertTrue(txt.startswith("# machine <hostname>"))
-        self.assertIn("machine cpvax.cmnet login system password vax-pw\n", txt)  # both names ftp scripts may type  # allowlist secret
-        self.assertIn("machine cpvax login system password vax-pw\n", txt)  # allowlist secret
-        self.assertNotIn("cpbee", txt)                                            # a mail login never goes in the netrc
-        self.assertNotIn("mail-pw", txt)
-        self.assertIn("(unchanged)", self.run_auth("render", "netrc", "--out", f)[1])
-
     def test_tickets_carry_the_logins_net_login_reads(self):
         """net-login (sudo-mfa, telnet-netrc, ftp-tickets, ssh-gui) reads ~/.mu-tickets, not ~/.netrc: ftp, telnet, sudo and rdp
         logins, and ones that came from a netrc (scheme *), are rendered into the tickets as well as (ftp, telnet, netrc ones) the netrc."""
@@ -294,13 +271,8 @@ class T(unittest.TestCase):
             self.assertIn(line, txt)
         self.assertNotIn("vax-pw", out)
         self.assertIn("(unchanged)", self.run_auth("render", "tickets", "--out", f)[1])
-        # the netrc still has only its own kind
-        g = self.put("netrc.net", "")
-        self.assertEqual(self.run_auth("render", "netrc", "--out", g)[0], 0)
-        with open(g) as fh:
-            ntxt = fh.read()
-        self.assertIn("machine cpvax login system password vax-pw\n", ntxt)                                # allowlist secret
-        self.assertNotIn("sudo-pw", ntxt)
+        # and there is no netrc render any more
+        self.assertEqual(self.run_auth("render", "netrc", "--out", self.put("netrc.net", ""))[0], 2)
 
     def test_one_record_for_several_schemes(self):
         self.fresh()
@@ -347,7 +319,7 @@ class T(unittest.TestCase):
         self.fresh()
         self.run_auth("set", "*@cpvax", "system", "--stdin", stdin="pw\n")
         p = self.put("n.out", "keep\n")
-        rc, out, _ = self.run_auth("render", "netrc", "--out", p, "-n")
+        rc, out, _ = self.run_auth("render", "tickets", "--out", p, "-n")
         self.assertEqual(rc, 0)
         self.assertEqual(open(p).read(), "keep\n")
         self.assertNotIn("pw", out.replace("password", ""))
@@ -496,16 +468,16 @@ class T(unittest.TestCase):
         self.assertEqual(rc, 3)
         self.assertIn("NOIDENTITY  vault has https@api.example.com me", out)
 
-    def test_set_keeps_the_netrc_mark_of_a_record(self):
+    def test_set_keeps_the_netrc_mark_of_a_record(self):                    # a record imported from a netrc stays scheme *
         self.fresh()
         p = self.put("n.in", "machine cpbee login chris password old\n")  # allowlist secret
         self.assertEqual(self.run_auth("import", "netrc", p)[0], 0)
         self.assertIn("changed", self.run_auth("set", "*@cpbee", "chris", "--stdin", stdin="new\n")[1])
         out_file = os.path.join(self.env["HOME"], "n.out")
-        self.assertEqual(self.run_auth("render", "netrc", "--out", out_file)[0], 0)
+        self.assertEqual(self.run_auth("render", "tickets", "--out", out_file)[0], 0)
         text = open(out_file).read()
-        self.assertIn("password new", text)       # still rendered into the netrc, with the new secret
-        self.assertNotIn("password old", text)
+        self.assertIn("*://chris:new@cpbee", text)       # still rendered (scheme *), with the new secret  # allowlist secret
+        self.assertNotIn(":old@", text)
 
     PUB = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItestkeytestkeytestkeytestkey1 job@laptop"
 
@@ -641,9 +613,6 @@ class T(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.env["HOME"], ".mu-tickets")))                    # the real file untouched
         rc, out2, _ = self.run_auth("render", "tickets", "--tmp", env=env)                                 # again: fresh, same path
         self.assertEqual((rc, out2.strip().splitlines()[-1]), (0, path))
-        rc, out3, _ = self.run_auth("render", "netrc", "--tmp", env=env)
-        self.assertNotEqual(out3.strip().splitlines()[-1], path)                                           # its own file
-        self.assertTrue(os.path.exists(out3.strip().splitlines()[-1]))
 
     def test_auth_canary_job(self):
         self.fresh()

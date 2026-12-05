@@ -12,6 +12,7 @@ docstring at the top of the file. Python 3 and bash only; they run on Linux, mac
 | [get_mfa_code.py](get_mfa_code.py) | the current one-time code (TOTP) for a host, from the vault or a token file; used by `net-login` |
 | [mfa-seed](mfa-seed) | `auth seed` plus a check: makes your one-time-code seed in the vault, shows it as a QR code for a phone app, and verifies the first code |
 | [qr-show](qr-show) | draw a QR code in the terminal (ANSI colours, or sixel); pure Python, no packages |
+| [netrc-retire](netrc-retire) | moves what is left in a `~/.netrc` into `~/.mu-tickets` (names only on screen, never a secret) so the netrc can be deleted; `--apply` makes the changes |
 | [lan-port](lan-port) | open, close and audit the LAN ports of cpbee; called `wan-port` (a symlink) it does the same for the ports cpbee offers to the network upstream of wan0 |
 | [traceroute-plus.sh](traceroute-plus.sh) | traceroute that also asks each hop about itself |
 | [auth-on-cpbee.sh](auth-on-cpbee.sh) | install or update `auth` and `identity` on cpbee |
@@ -24,7 +25,7 @@ docstring at the top of the file. Python 3 and bash only; they run on Linux, mac
 secrets. `auth` holds the **secrets** for those logins. A record in `auth` is `SCHEME@HOST LOGIN -> secret`;
 when you leave the login out of `auth get`, it asks `identity` for the login of the current person on that
 scheme and host. `auth check` compares the two lists and reports a record with no identity line and the reverse.
-`auth render` then writes the vault's passwords into the old files (`~/.mu-tickets`, `~/.netrc`; net-login and ftp-tickets read only the tickets), so the tools
+`auth render tickets` then writes the vault's passwords into `~/.mu-tickets` (net-login, ftp-tickets and the tv apps read it), so the tools
 that read those files keep working.
 
 ## auth
@@ -41,7 +42,7 @@ auth totp HOST                    # the current 6-digit code, from a record stor
 auth seed lan LOGIN              # make, store and print (once) your LAN-wide one-time-code seed; `seed HOST LOGIN` for one machine only
 auth totp HOST LOGIN --verify CODE   # check a code (the codes before and after count too)
 auth import netrc                 # take ~/.netrc into the vault (also: tickets, foo; -n plans only)
-auth render tickets               # write the passwords into ~/.mu-tickets (also: netrc) between BEGIN/END auth lines
+auth render tickets               # write the passwords into ~/.mu-tickets between BEGIN/END auth lines
 auth check                        # the vault against identity
 ```
 
