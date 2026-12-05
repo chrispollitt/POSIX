@@ -150,10 +150,15 @@ re-run. In order, it:
    a comment after a value becomes part of it. `--autoconnect` adds the
    account to `[chat] autoconnect`.
 4. **Stores the SASL password.** If `$TVCHAT_PASS_ACCOUNT` is set or
-   `~/.netrc` already has `machine HOST`, nothing changes. Otherwise the
-   script asks (or reads `$CHAT_SETUP_PASS`) and adds the password to
-   `~/.netrc`, mode 600. If `~/.netrc` has that machine for another login,
-   the script stops before it changes anything.
+   `~/.mu-tickets` already has an `irc://NICK:...@HOST` line (tvchat uses <!-- allowlist secret -->
+   only an entry for that very login), nothing changes. Otherwise the
+   script asks (or reads `$CHAT_SETUP_PASS`) and files it as that line,
+   mode 600. The login and password are percent-encoded, so any password
+   will do (spaces, quotes, `@`). The old file is copied to `BAK/` beside it
+   (the 3 newest kept), and the new line goes after any `# BEGIN auth` ...
+   `# END auth` block that `auth render tickets` wrote, which leaves it
+   alone. Nothing is written to `~/.netrc`; `$TVMAIL_MU_TICKETS` names
+   another tickets file.
 5. **Logs in once with SASL PLAIN**, under a throwaway nick that quits before
    registering, to show that the account and password work.
 
@@ -177,6 +182,6 @@ These tests need no root, no network and no Linux. They cover the
 `ERGO_DEFAULT_YAML=/path/to/the/real/default.yaml` to also convert the real
 one), the unit, the download pin, the firewall plan, option checks, and
 `ergo-register.py` against a fake NickServ, and `configure-tvchat.sh`'s
-edits of a `tvchat.conf` and `~/.netrc` in a sandboxed `HOME` (with
+edits of a `tvchat.conf` and `~/.mu-tickets` (and the `add_ticket` writer behind them) in a sandboxed `HOME` (with
 `--no-check`). `configure-floyd.sh`'s `floyd.conf` and systemd unit are checked through
 its `--print-config` / `--print-unit`.

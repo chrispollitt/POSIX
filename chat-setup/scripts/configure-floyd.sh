@@ -18,7 +18,7 @@
 #      `tvmail` (as floyd) through the master's own Dovecot:
 #        ~floyd/.config/tvmail/tvmail.conf   IMAP + SMTP submission on localhost,
 #                                            sending as "Floyd <cwp+floyd@u-l.ca>"
-#        ~floyd/.netrc                       the login (mode 600, owned by floyd)
+#        ~floyd/.mu-tickets                  the login (imaps:// and smtp:// lines; mode 600, owned by floyd)
 #      then logs in to IMAP as floyd to prove it works;
 #   4. registers his IRC nick with NickServ on Ergo (its loopback plaintext
 #      listener, 127.0.0.1:6667), with a random password written to
@@ -91,6 +91,8 @@
 set -euo pipefail
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+# add_ticket: files the login in ~/.mu-tickets (configure-floyd.sh does not source common.sh)
+. "$here/../../mail-setup/lib/tickets.sh"
 
 USERNAME=floyd
 NICK=floyd-bot
@@ -299,13 +301,13 @@ if [ -e "$conf" ]; then
   log "tvmail.conf : $conf exists - left alone"
 else
   if [ "$DRY" = 1 ]; then
-    log "would write $conf and ~/.netrc for $USERNAME"
+    log "would write $conf and ~/.mu-tickets for $USERNAME"
   else
     install -d -m 700 -o "$USERNAME" -g "$(id -gn "$USERNAME")" "$home/.config" "$home/.config/tvmail"
     cat > "$conf" <<EOF
 # tvmail for $USERNAME: the master's own Dovecot (IMAP) and Postfix (submission).
 # Mail for $ADDRESS is pulled to this mailbox by pop-pull.  The password is in
-# ~/.netrc, never here.  Written by configure-floyd.sh.
+# ~/.mu-tickets, never here.  Written by configure-floyd.sh.
 [service]
 mode = remote
 
@@ -330,18 +332,15 @@ EOF
     log "tvmail.conf : wrote $conf"
   fi
 fi
-netrc="$home/.netrc"
+tickets="$home/.mu-tickets"
 if [ -n "$mailpw" ] && [ "$DRY" != 1 ]; then
-  umask 077
-  { [ ! -e "$netrc" ] || cat "$netrc"
-    printf 'machine %s login %s password %s\n' "$MAILHOST" "$USERNAME" "$mailpw"; } > "$netrc.new"
-  mv "$netrc.new" "$netrc"
-  chown "$USERNAME:$(id -gn "$USERNAME")" "$netrc"
-  chmod 600 "$netrc"
-  log "login       : wrote $netrc"
-elif [ -z "$mailpw" ] && [ "$DRY" != 1 ] && ! grep -qs "login $USERNAME " "$netrc" 2>/dev/null; then
-  warn "no login for $USERNAME in $netrc, and the password of the existing user is not known:"
-  warn "  set one (passwd $USERNAME) and add: machine $MAILHOST login $USERNAME password ..."
+  # imaps for tvmail's IMAP login, smtp for its submission login; encoded, so the password may hold anything
+  printf '%s' "$mailpw" | TICKET_OWNER="$USERNAME:$(id -gn "$USERNAME")" add_ticket "$tickets" "$USERNAME" "$MAILHOST" imaps smtp \
+    || die "could not write $tickets"
+  log "login       : filed in $tickets (imaps:// and smtp:// for $USERNAME@$MAILHOST, mode 600)"
+elif [ -z "$mailpw" ] && [ "$DRY" != 1 ] && ! grep -qs "^imaps://$USERNAME:" "$tickets" 2>/dev/null; then
+  warn "no login for $USERNAME in $tickets, and the password of the existing user is not known:"
+  warn "  set one (passwd $USERNAME), then add as $USERNAME to $tickets:  imaps://$USERNAME:PASSWORD@$MAILHOST  and the same with smtp://"  # allowlist secret: prose, no secret
 fi
 if [ -n "$mailpw" ] && [ "$DRY" != 1 ]; then       # prove the login
   if MAILHOST="$MAILHOST" U="$USERNAME" P="$mailpw" "$(find_python)" - <<'PYEOF'

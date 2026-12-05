@@ -19,8 +19,9 @@
 #      account joins [chat] autoconnect;
 #   3. the mailbox password: looked up the way tvchat will (the installed
 #      tvchat-backend's own lookup: $TVCHAT_PASS_<ACCOUNT>, ~/.mu-tickets,
-#      ~/.netrc - each only for the login) and kept if found; else asked for
-#      (or $CHAT_SETUP_PASS) and added to ~/.netrc, mode 600;
+#      ~/.netrc, the last fallback - each only for the login) and kept if found; else asked for
+#      (or $CHAT_SETUP_PASS) and filed in ~/.mu-tickets as an imaps:// line for LOGIN on HOST (percent-encoded, so any
+#      password will do; mode 600, the old file kept in BAK/, after any `auth render` block);
 #   4. connects once for real (the installed tvchat-backend, with the account's
 #      own data directory) and reports "connected", or why not.  The first
 #      connect sets the mailbox up, which takes a minute.
@@ -120,7 +121,7 @@ done
 CONF="${TVCHAT_CONF:-$HOME/.config/tvchat/tvchat.conf}"
 CONF_DIR=$(dirname -- "$CONF")
 PASS_VAR="TVCHAT_PASS_$(printf '%s' "$ACCOUNT" | tr -c 'A-Za-z0-9' '_' | tr 'a-z' 'A-Z')"
-NETRC="$HOME/.netrc"
+TICKETS="${TVMAIL_MU_TICKETS:-$HOME/.mu-tickets}"
 PY=$(find_python) || die "python3 (3.6 or later) is needed"
 
 step "tvchat -> $ADDR as [account:$ACCOUNT]"
@@ -249,7 +250,7 @@ try:
     what = "added to"
 except FileNotFoundError:
     lines = ["# tvchat configuration (read by tvchat-backend).\n",
-             "# NO PASSWORDS HERE: ~/.netrc or $TVCHAT_PASS_<ACCOUNT>.\n", "\n"]
+             "# NO PASSWORDS HERE: ~/.mu-tickets or $TVCHAT_PASS_<ACCOUNT>.\n", "\n"]
     what = "created"
 if lines and not lines[-1].endswith("\n"):
     lines[-1] += "\n"
@@ -326,7 +327,7 @@ log "tvchat.conf : [account:$ACCOUNT] $result $CONF"
 # 3. the password ------------------------------------------------------------
 # Found the way tvchat will find it: the installed tvchat-backend's own
 # find_password_where() ($TVCHAT_BACKEND names another; empty: none, as in the
-# tests).  Without a backend: $TVCHAT_PASS_<ACCOUNT>, then ~/.netrc for LOGIN.
+# tests).  Without a backend: $TVCHAT_PASS_<ACCOUNT>, then ~/.mu-tickets for LOGIN.
 BACKEND="${TVCHAT_BACKEND-$(command -v tvchat-backend 2>/dev/null || true)}"
 if [ -z "${TVCHAT_BACKEND+set}" ] && [ -z "$BACKEND" ]; then
   # a bare ssh login has no /usr/local/bin on PATH: look where install.sh puts it
@@ -335,9 +336,10 @@ if [ -z "${TVCHAT_BACKEND+set}" ] && [ -z "$BACKEND" ]; then
   done
 fi
 find_where() {
-  PASS_VAR="$PASS_VAR" "$PY" - "$ACCOUNT" "$HOST" "$LOGIN" "$BACKEND" "$NETRC" "$ADDR" <<'PYEOF'
-import netrc, os, sys
-account, host, login, backend, netrc_path, addr = sys.argv[1:7]
+  PASS_VAR="$PASS_VAR" "$PY" - "$ACCOUNT" "$HOST" "$LOGIN" "$BACKEND" "$TICKETS" "$ADDR" <<'PYEOF'
+import os, re, sys
+from urllib.parse import unquote
+account, host, login, backend, tickets_path, addr = sys.argv[1:7]
 if backend and os.path.exists(backend):
     import importlib.machinery, importlib.util
     loader = importlib.machinery.SourceFileLoader("tvchat_backend", backend)
@@ -355,11 +357,15 @@ else:
         pw, where = os.environ[var], "$" + var
     else:
         try:
-            a = netrc.netrc(netrc_path).authenticators(host)
-        except (OSError, netrc.NetrcParseError):
-            a = None
-        if a and a[2] and a[0] == login:
-            pw, where = a[2], "~/.netrc"
+            with open(tickets_path, encoding="utf-8", errors="replace") as fh:
+                lines = fh.read().splitlines()
+        except OSError:
+            lines = []
+        for ln in lines:      # scheme://LOGIN:PASSWORD@HOST - only the entry for this very login counts  # allowlist secret: a pattern
+            m = re.match(r"^(\*|imaps?)://([^:@/]*):([^@/]*)@([^:/]+)(?::\d+)?/?$", ln.strip())
+            if m and unquote(m.group(2)) == login and m.group(4).lower() == host.lower() and m.group(3):
+                pw, where = unquote(m.group(3)), "~/.mu-tickets"
+                break
 if pw:
     print(where)
 sys.exit(0 if pw else 1)
@@ -374,14 +380,11 @@ else
     [ "$pw" = "$(readsecret "again")" ] || die "the passwords differ"
   fi
   [ -n "$pw" ] || die "an empty password"
-  case "$pw" in *[[:space:]]*|*'"'*) die "~/.netrc cannot hold a password with spaces or quotes - use \$$PASS_VAR" ;; esac
-  [ -f "$NETRC" ] && backup "$NETRC"
-  touch "$NETRC" && chmod 600 "$NETRC"
-  [ -s "$NETRC" ] && [ -n "$(tail -c 1 "$NETRC")" ] && echo >> "$NETRC"
-  printf 'machine %s login %s password %s\n' "$HOST" "$LOGIN" "$pw" >> "$NETRC"
+  case "$pw" in *$'\n'*) die "a password cannot hold a newline" ;; esac  # allowlist secret: prose
+  printf '%s' "$pw" | add_ticket "$TICKETS" "$LOGIN" "$HOST" imaps || die "could not write $TICKETS"
   unset pw
-  log "password    : added to ~/.netrc (machine $HOST, mode 600)"
-  where=$(find_where) || die "tvchat's lookup does not find the password just added to ~/.netrc"
+  log "password    : filed in ~/.mu-tickets (imaps://$LOGIN@$HOST, mode 600)"
+  where=$(find_where) || die "tvchat's lookup does not find the password just added to ~/.mu-tickets"
 fi
 
 # 4. a real connect ----------------------------------------------------------

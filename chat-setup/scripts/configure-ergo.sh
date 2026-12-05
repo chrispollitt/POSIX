@@ -495,6 +495,7 @@ done
 
 # 8. what a client needs -----------------------------------------------------
 fqdn=$(hostname -f 2>/dev/null || echo "$host")
+sasl_ticket="irc://YOURNICK:PASSWORD@$host"   # allowlist secret: the format, no secret
 cat <<EOF
 
 == for a client (tvchat) ==
@@ -519,7 +520,8 @@ cat <<EOF
       sasl     = YOURNICK
       channels = #test
 
-  and the SASL password in ~/.netrc (machine $host login YOURNICK password ...)
+  and the SASL password in ~/.mu-tickets ($sasl_ticket, percent-encoded;
+  configure-tvchat.sh files it)
   or \$TVCHAT_PASS_$(echo "$host" | tr 'a-z.-' 'A-Z__').
   Server: $fqdn, log: journalctl -u ergo; config: $CONF
 EOF
