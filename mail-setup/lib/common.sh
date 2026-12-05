@@ -159,6 +159,9 @@ backup() {
   ${2:+$SUDO} cp -p "$1" "$1.bak.$(date +%Y%m%d-%H%M%S)" && log "backed up existing $1"
 }
 
+# add_ticket FILE LOGIN HOST SCHEME... < PASSWORD  (see tickets.sh)
+. "$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]:-$0}")" && pwd)/tickets.sh"
+
 # cidr_check NET -> NET normalised (192.168.1.7/24 -> 192.168.1.0/24), or fail
 cidr_check() {
   _py=$(find_python) || return 1
