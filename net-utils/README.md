@@ -13,6 +13,7 @@ docstring at the top of the file. Python 3 and bash only; they run on Linux, mac
 | [mfa-seed](mfa-seed) | `auth seed` plus a check: makes your one-time-code seed in the vault, shows it as a QR code for a phone app, and verifies the first code |
 | [qr-show](qr-show) | draw a QR code in the terminal (ANSI colours, or sixel); pure Python, no packages |
 | [lan-port](lan-port) | open, close and audit the LAN ports of cpbee; called `wan-port` (a symlink) it does the same for the ports cpbee offers to the network upstream of wan0 |
+| [wall2.c](wall2.c) | `wall` that works where utmp is gone and logind knows no tty for ssh sessions (Debian 13); C, libc only; man page [wall2.1](wall2.1) |
 | [traceroute-plus.sh](traceroute-plus.sh) | traceroute that also asks each hop about itself |
 | [auth-on-cpbee.sh](auth-on-cpbee.sh) | install or update `auth` and `identity` on cpbee |
 | [cpbee-sudo-mfa-setup.sh](cpbee-sudo-mfa-setup.sh) | make `sudo` on cpbee ask for a one-time code, and turn direct root login off |
@@ -136,14 +137,32 @@ yet. Safe to run again: an existing vault is left alone, so it also updates the 
 ./auth-on-cpbee.sh
 ```
 
+## wall2
+
+`wall` on Debian 13 finds nobody over ssh: there is no utmp, and it asks logind for each session's tty, which logind
+does not have for ssh logins. `wall2` finds the terminals itself (utmp if present, plus the login sessions from
+`/proc`; no libsystemd) and adds the usual GNU extras. C, Linux only.
+
+```bash
+make wall2 && sudo make install-wall2      # setgid tty, so users can write to each other's terminals; + man wall2
+wall2 "Back in five minutes"               # or: echo text | wall2,  wall2 -f file
+wall2 -l -v                                # who would get it (nothing sent)
+wall2 -u chris,guest -s -t 10 "..."        # only those users, not this terminal, 10 s patience
+wall2 -S all -T pts/3 "..."                # also graphical terminals and tmux panes; one terminal only
+```
+
+Control characters in the message are shown as `^X`; `mesg n` is honoured for other users' terminals (root can
+override it, unless `--respect-mesg`). Exit 0 all delivered, 2 nobody matched, 3 some failed. `man wall2`.
+
 ## Installing: make
 
 ```bash
 sudo make install           # auth, identity, lan-port, traceroute-plus.sh -> /usr/local/bin
+make wall2 && sudo make install-wall2   # the C tool wall2 (needs a compiler) + man page; not part of `make install`
 sudo make install-cpbee     # on cpbee: upnp-sync-cmrouter -> /usr/local/sbin, the /router page -> /opt/trafficgraph
                             # (traffic service restarted); the router code itself is ../cmpi-router
 make diff                   # repo against the installed copies
-make check                  # syntax checks and the lan-port tests
+make check                  # syntax checks and the lan-port, net-login, qr and wall2 tests
 ```
 
 ## net-login: ssh, sudo and telnet that answer for you

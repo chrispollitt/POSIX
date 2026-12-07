@@ -7,11 +7,14 @@
 #        $(TRAFFIC_DIR)/router.py, router.html the /router web page (the traffic service is restarted)
 #      setup-router.sh is not copied: it runs from the repo (~/cmpi-router is a symlink to ../cmpi-router), and
 #      `sudo ./bin/setup-router.sh upnp` there installs miniupnpd, the systemd units and the firewall rules itself.
-#   make check           syntax of everything, and the tests that need nothing but a shell
+#   make wall2           build wall2 (C; wall that works where utmp is gone and logind knows no tty for ssh sessions)
+#   make wall2 && sudo make install-wall2   install it set-group-ID tty (so users can write to each other's terminals) + man page
+#   make check           syntax of everything, and the tests that need nothing but a shell (wall2's too, where there is a C compiler)
 #   make diff            repo against the installed copies (what `install` would change)
 #   sudo make uninstall  remove what `install` and `install-cpbee` put in place (not setup-router.sh's own work)
 #
-# Variables: PREFIX (/usr/local), DESTDIR (staging root, for packaging or a dry run), TRAFFIC_DIR (/opt/trafficgraph).
+# Variables: PREFIX (/usr/local), DESTDIR (staging root, for packaging or a dry run), TRAFFIC_DIR (/opt/trafficgraph),
+#            CC, CFLAGS (wall2), WALL2_GROUP (tty; empty = install wall2 plain mode 755), MANDIR ($(PREFIX)/share/man).
 
 PREFIX      ?= /usr/local
 DESTDIR     ?=
@@ -26,13 +29,18 @@ MFA_LINKS ?= ssh-mfa ssh-gui sudo-mfa telnet-netrc telnet-tickets ftp-tickets ss
 PORT_LINKS ?= wan-port
 CPR       := ../cmpi-router
 INSTALL   := install
+CC          ?= cc
+CFLAGS      ?= -O2 -Wall -Wextra
+WALL2_GROUP ?= tty
+MANDIR      ?= $(PREFIX)/share/man
 
-.PHONY: all help install uninstall install-tools install-cpbee uninstall-cpbee check diff
+.PHONY: all help install uninstall install-tools install-cpbee uninstall-cpbee install-wall2 uninstall-wall2 clean check diff
 
 all help:
 	@echo "tools     -> $(DESTDIR)$(PREFIX)/bin:  $(TOOLS)"
 	@echo "cpbee     -> $(DESTDIR)$(PREFIX)/sbin/upnp-sync-cmrouter, $(DESTDIR)$(TRAFFIC_DIR)/router.{py,html}"
-	@echo "make install | install-cpbee | check | diff | uninstall      (see the top of this Makefile)"
+	@echo "wall2     -> make wall2 && sudo make install-wall2   ($(DESTDIR)$(PREFIX)/bin/wall2, setgid $(WALL2_GROUP), and its man page)"
+	@echo "make install | install-cpbee | install-wall2 | check | diff | uninstall      (see the top of this Makefile)"
 
 install: install-tools
 
@@ -41,6 +49,21 @@ install-tools:
 	$(INSTALL) -m 755 $(TOOLS) $(DESTDIR)$(PREFIX)/bin/
 	cd $(DESTDIR)$(PREFIX)/bin && for l in $(MFA_LINKS); do ln -sf net-login $$l; done
 	cd $(DESTDIR)$(PREFIX)/bin && for l in $(PORT_LINKS); do ln -sf lan-port $$l; done
+
+wall2: wall2.c
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ wall2.c
+
+# build first (make wall2), then install with sudo: a build under sudo would leave a root-owned wall2 here
+install-wall2: wall2
+	$(INSTALL) -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(MANDIR)/man1
+	$(INSTALL) $(if $(WALL2_GROUP),-m 2755 -g $(WALL2_GROUP),-m 755) wall2 $(DESTDIR)$(PREFIX)/bin/
+	$(INSTALL) -m 644 wall2.1 $(DESTDIR)$(MANDIR)/man1/
+
+uninstall-wall2:
+	rm -f $(DESTDIR)$(PREFIX)/bin/wall2 $(DESTDIR)$(MANDIR)/man1/wall2.1
+
+clean:
+	rm -f wall2
 
 install-cpbee:
 	$(INSTALL) -d $(DESTDIR)$(PREFIX)/sbin
@@ -51,7 +74,7 @@ install-cpbee:
 	  if [ -z "$(DESTDIR)" ] && systemctl is-enabled trafficgraph >/dev/null 2>&1; then systemctl restart trafficgraph && echo "trafficgraph restarted"; fi; \
 	else echo "$(TRAFFIC_DIR) not found: traffic graphs are not installed here, the /router page files were skipped"; fi
 
-uninstall: uninstall-cpbee
+uninstall: uninstall-cpbee uninstall-wall2
 	cd $(DESTDIR)$(PREFIX)/bin && rm -f $(TOOLS) $(MFA_LINKS) $(PORT_LINKS)
 
 uninstall-cpbee:
@@ -63,6 +86,7 @@ check:
 	@bash test/test_lan_port.sh | tail -1
 	@bash test/test_net_login.sh | tail -3
 	@python3 test/test_qr.py </dev/null 2>&1 | tail -3
+	@bash test/test_wall2.sh | tail -3
 
 diff:
 	@for f in $(TOOLS); do diff -q $$f $(DESTDIR)$(PREFIX)/bin/$$f 2>&1 | sed 's/^/tools: /'; done; true

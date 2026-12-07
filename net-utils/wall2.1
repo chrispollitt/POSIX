@@ -1,0 +1,148 @@
+.TH WALL2 1 "December 2026" "net-utils" "User Commands"
+.SH NAME
+wall2 \- write a message to the terminals of everyone logged in
+.SH SYNOPSIS
+.B wall2
+[\fIOPTION\fR]... [\fIMESSAGE\fR]...
+.SH DESCRIPTION
+.B wall2
+sends a message to the terminal of every logged-in user, like
+.BR wall (1).
+It exists for systems where
+.B wall
+finds nobody: Debian 13 and later keep no utmp file, and util-linux
+.B wall
+then asks systemd-logind for each session's terminal, which logind does not know
+for SSH sessions.
+.B wall2
+needs no library beyond libc (it does not use libsystemd) and finds the terminals itself,
+from three sources:
+.TP
+.B utmp
+The utmp file, where the system still has one.
+.TP
+.B logind
+Login sessions: the processes whose control group is
+.IR session-N.scope ,
+read from
+.IR /proc .
+A session's terminal is the controlling terminal of its processes that descend from the first process
+of the scope (the session leader), so a tmux server left behind by an earlier login is not written to.
+.TP
+.B procs
+Every terminal that is the controlling terminal of some process, which also covers terminals of a
+graphical desktop and tmux panes.  Not used unless asked for.
+.PP
+With no \fIMESSAGE\fR and no \fB\-\-file\fR the message is read from standard input.  Words on the command
+line are joined with single spaces; use \fB\-\-\fR before a message that starts with a dash.
+The message is shown with a one-line banner ("Broadcast message from USER@HOST (TTY) (DATE):").
+Control characters in the message are displayed as \fB^X\fR (DEL as \fB^?\fR; C1 controls and bytes
+that are not UTF-8 as \fB?\fR), so a message cannot drive a terminal.  The limit is 64 KiB.
+.PP
+Each terminal is written by its own process, so a terminal that has stopped reading holds up only itself,
+until the timeout.
+.SH OPTIONS
+.SS Who gets the message
+.TP
+\fB\-u\fR, \fB\-\-user\fR=\fIUSER\fR[,\fIUSER\fR]
+Only these users.  May be repeated.
+.TP
+\fB\-x\fR, \fB\-\-exclude\-user\fR=\fIUSER\fR[,\fIUSER\fR]
+Not these users.
+.TP
+\fB\-g\fR, \fB\-\-group\fR=\fIGROUP\fR[,\fIGROUP\fR]
+Only members of these groups (name or numeric id; a user's primary group counts).
+.TP
+\fB\-T\fR, \fB\-\-tty\fR=\fITTY\fR[,\fITTY\fR]
+Only these terminals, as \fBpts/3\fR or \fB/dev/pts/3\fR.
+.TP
+\fB\-s\fR, \fB\-\-skip\-self\fR
+Not the terminal
+.B wall2
+is running in.
+.TP
+\fB\-m\fR, \fB\-\-respect\-mesg\fR
+Leave out terminals that have messages turned off (\fBmesg n\fR).  Without this option root writes to
+them anyway, as with
+.BR wall .
+.TP
+\fB\-S\fR, \fB\-\-source\fR=\fILIST\fR
+Where to look for terminals: a comma separated list of \fButmp\fR, \fBlogind\fR and \fBprocs\fR, or
+\fBauto\fR (\fButmp,logind\fR, the default) or \fBall\fR.  A terminal found by two sources is used once.
+.SS What is sent
+.TP
+\fB\-f\fR, \fB\-\-file\fR=\fIFILE\fR
+Read the message from \fIFILE\fR; \fB\-\fR is standard input.
+.TP
+\fB\-n\fR, \fB\-\-nobanner\fR
+Leave out the banner.  Root only, so that a message cannot pass for someone else's.
+.TP
+\fB\-B\fR, \fB\-\-no\-bell\fR
+Do not ring the bell (\fBwall\fR does; so does \fBwall2\fR unless told not to).
+.TP
+\fB\-t\fR, \fB\-\-timeout\fR=\fISECONDS\fR
+Give up on a terminal that has not taken the message after this long (default 300; 0 tries once).
+.SS What is shown
+.TP
+\fB\-l\fR, \fB\-\-list\fR
+List the terminals that would get the message (user, terminal, logind session, source) and send nothing.
+.TP
+\fB\-v\fR, \fB\-\-verbose\fR
+Say what happened on each terminal, and a total.  With \fB\-\-list\fR, print a header line.
+.TP
+\fB\-q\fR, \fB\-\-quiet\fR
+No warnings.
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Show a summary and exit.
+.TP
+\fB\-V\fR, \fB\-\-version\fR
+Show the version and exit.
+.SH EXIT STATUS
+.TP
+.B 0
+The message reached every terminal chosen (terminals with \fBmesg n\fR are not counted as failures).
+.TP
+.B 1
+An error: a bad option, no message, an unreadable file.
+.TP
+.B 2
+No terminal matched.
+.TP
+.B 3
+Some terminals could not be written to (an error other than \fBmesg n\fR, or a timeout).
+.SH SECURITY
+Install
+.B wall2
+set-group-ID
+.B tty
+(\fBinstall \-m 2755 \-g tty wall2 /usr/local/bin\fR) to let ordinary users write to terminals of other
+users without being root; terminals of a user who has run \fBmesg n\fR still refuse.  The group is
+held back until a terminal is opened: the message, a \fB\-\-file\fR and every other file are read with the
+caller's own group.  Terminal names from utmp are accepted only when they are character devices under
+\fI/dev\fR and, once opened, are a terminal.
+.SH FILES
+.TP
+.I /var/run/utmp
+utmp, if present.
+.TP
+.IR /proc/PID/stat ", " /proc/PID/cgroup
+The controlling terminal and the session scope of each process.
+.SH EXAMPLES
+.nf
+wall2 "Back in five minutes"
+echo "Server reboots at noon" | wall2 \-u chris,guest
+wall2 \-l \-v                    # who would get it
+wall2 \-S all \-s \-f motd.txt     # every terminal but this one
+.fi
+.SH SEE ALSO
+.BR wall (1),
+.BR mesg (1),
+.BR who (1),
+.BR loginctl (1),
+.BR utmp (5)
+.SH BUGS
+Linux only (it reads
+.IR /proc ).
+A graphical terminal or tmux pane has no login session of its own and is reached only with
+\fB\-\-source=procs\fR (or \fBall\fR).
