@@ -192,12 +192,11 @@ msg \* /L                         # who would get it
 ## Installing: make
 
 ```bash
-sudo make install           # auth, identity, lan-port, traceroute-plus.sh -> /usr/local/bin
-make wall2 && sudo make install-wall2   # the C tool wall2 (needs a compiler) + man page; not part of `make install`
+sudo make install           # auth, identity, lan-port, traceroute-plus.sh -> /usr/local/bin; and, if there is a C compiler,
+                            # wall2 + whox (Linux, Cygwin) and msg (Cygwin) with their man pages (no compiler: a note, not an error)
 sudo make install-cpbee     # on cpbee: upnp-sync-cmrouter -> /usr/local/sbin, the /router page -> /opt/trafficgraph
                             # (traffic service restarted); the router code itself is ../cmpi-router
 make diff                   # repo against the installed copies
-make whox && make install-whox   # who for X11/Wayland sessions + man page
 make check                  # syntax checks and the lan-port, net-login, qr, wall2, msg and whox tests
 ```
 

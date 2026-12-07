@@ -2,11 +2,14 @@
 #
 #   make                 what is here and where it would go
 #   sudo make install    the command-line tools          -> $(PREFIX)/bin           (any machine)
+#                        and the C tools that suit this machine, when there is a C compiler (else a note, not an error):
+#                        wall2 and whox (Linux, Cygwin), msg (Cygwin only); built as the user who ran sudo, not as root
 #   sudo make install-cpbee   the cpbee router parts      (run on cpbee, after `make install`), from ../cmpi-router
 #        $(PREFIX)/sbin/upnp-sync-cmrouter     passes UPnP mappings on to the upstream router
 #        $(TRAFFIC_DIR)/router.py, router.html the /router web page (the traffic service is restarted)
 #      setup-router.sh is not copied: it runs from the repo (~/cmpi-router is a symlink to ../cmpi-router), and
 #      `sudo ./bin/setup-router.sh upnp` there installs miniupnpd, the systemd units and the firewall rules itself.
+#   (each C tool can also be done alone; `make install` does all of these that suit the machine)
 #   make wall2           build wall2 (C; wall that works where utmp is gone and logind knows no tty for ssh sessions)
 #   make wall2 && sudo make install-wall2   install it set-group-ID tty (so users can write to each other's terminals) + man page
 #   make msg && make install-msg   (Cygwin) build and install msg, a stand-in for the msg.exe that Windows Home lacks;
@@ -17,7 +20,8 @@
 #   sudo make uninstall  remove what `install` and `install-cpbee` put in place (not setup-router.sh's own work)
 #
 # Variables: PREFIX (/usr/local), DESTDIR (staging root, for packaging or a dry run), TRAFFIC_DIR (/opt/trafficgraph),
-#            CC, CFLAGS (wall2), WALL2_GROUP (tty if the system has that group; empty = install wall2 plain mode 755, as on Cygwin), MANDIR ($(PREFIX)/share/man).
+#            CC, CFLAGS (the C tools), WALL2_GROUP (tty when root installs on a system that has that group; empty =
+#            install wall2 plain mode 755, as on Cygwin or for a non-root PREFIX), MANDIR ($(PREFIX)/share/man).
 
 PREFIX      ?= /usr/local
 DESTDIR     ?=
@@ -34,20 +38,33 @@ CPR       := ../cmpi-router
 INSTALL   := install
 CC          ?= cc
 CFLAGS      ?= -O2 -Wall -Wextra
-WALL2_GROUP ?= $(if $(shell getent group tty 2>/dev/null),tty)
+WALL2_GROUP ?= $(if $(filter 0,$(shell id -u)),$(if $(shell getent group tty 2>/dev/null),tty))
 MANDIR      ?= $(PREFIX)/share/man
 
-.PHONY: all help install uninstall install-tools install-cpbee uninstall-cpbee install-wall2 uninstall-wall2 install-msg uninstall-msg install-whox uninstall-whox clean check diff
+# the C tools that suit this machine: wall2 and whox read /proc (Linux, Cygwin); msg is the Windows WTS API (Cygwin)
+UNAME  := $(shell uname -s)
+NATIVE := $(if $(filter Linux CYGWIN%,$(UNAME)),wall2 whox) $(if $(filter CYGWIN%,$(UNAME)),msg)
+# under sudo, build as the user who ran it, so the repo does not fill with root-owned binaries
+BUILD_AS := $(if $(SUDO_USER),$(if $(filter 0,$(shell id -u)),sudo -u $(SUDO_USER)))
+
+.PHONY: all help install uninstall install-tools install-native install-cpbee uninstall-cpbee install-wall2 uninstall-wall2 install-msg uninstall-msg install-whox uninstall-whox clean check diff
 
 all help:
 	@echo "tools     -> $(DESTDIR)$(PREFIX)/bin:  $(TOOLS)"
 	@echo "cpbee     -> $(DESTDIR)$(PREFIX)/sbin/upnp-sync-cmrouter, $(DESTDIR)$(TRAFFIC_DIR)/router.{py,html}"
-	@echo "wall2     -> make wall2 && sudo make install-wall2   ($(DESTDIR)$(PREFIX)/bin/wall2, setgid $(WALL2_GROUP), and its man page)"
-	@echo "msg       -> (Cygwin, Windows Home) make msg && make install-msg   (a stand-in for the msg.exe that Home lacks)"
-	@echo "whox      -> make whox && make install-whox   ($(DESTDIR)$(PREFIX)/bin/whox and its man page: who for X11/Wayland sessions)"
+	@echo "C tools   -> $(DESTDIR)$(PREFIX)/bin, with man pages, by \`make install\` (or alone: install-wall2, install-msg, install-whox); for this machine: $(NATIVE)"
+	@echo "             wall2: setgid tty when root installs it (plain 755 otherwise); msg: Cygwin / Windows Home only (a stand-in for the msg.exe that Home lacks); whox: who for X11/Wayland sessions"
 	@echo "make install | install-cpbee | install-wall2 | install-msg | install-whox | check | diff | uninstall      (see the top of this Makefile)"
 
-install: install-tools
+install: install-tools install-native
+
+# build and install the C tools that suit this machine; no compiler, or a tool that will not build, is a note, not a failure
+install-native:
+	@for t in $(NATIVE); do \
+	  if ! command -v $(CC) >/dev/null 2>&1; then echo "no C compiler ($(CC)): $$t not built or installed"; continue; fi; \
+	  if $(BUILD_AS) $(MAKE) --no-print-directory CC='$(CC)' CFLAGS='$(CFLAGS)' LDFLAGS='$(LDFLAGS)' $$t && $(MAKE) --no-print-directory install-$$t; then :; \
+	  else echo "$$t: not installed (see the messages above)"; fi; \
+	done
 
 install-tools:
 	$(INSTALL) -d $(DESTDIR)$(PREFIX)/bin
