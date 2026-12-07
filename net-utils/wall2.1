@@ -70,7 +70,7 @@ them anyway, as with
 .TP
 \fB\-S\fR, \fB\-\-source\fR=\fILIST\fR
 Where to look for terminals: a comma separated list of \fButmp\fR, \fBlogind\fR and \fBprocs\fR, or
-\fBauto\fR (\fButmp,logind\fR, the default; \fButmp,procs\fR on Cygwin) or \fBall\fR.  A terminal found by two sources is used once.
+\fBauto\fR (the default: \fButmp,logind\fR, plus \fBprocs\fR on a system with no utmp file that was not booted by systemd, such as WSL or a container; \fButmp,procs\fR on Cygwin) or \fBall\fR.  A terminal found by two sources is used once.
 .SS What is sent
 .TP
 \fB\-f\fR, \fB\-\-file\fR=\fIFILE\fR

@@ -15,6 +15,7 @@ docstring at the top of the file. Python 3 and bash only; they run on Linux, mac
 | [netrc-retire](netrc-retire) | moves what is left in a `~/.netrc` into `~/.mu-tickets` (names only on screen, never a secret) so the netrc can be deleted; `--apply` makes the changes |
 | [lan-port](lan-port) | open, close and audit the LAN ports of cpbee; called `wan-port` (a symlink) it does the same for the ports cpbee offers to the network upstream of wan0 |
 | [wall2.c](wall2.c) | `wall` that works where utmp is gone and logind knows no tty for ssh sessions (Debian 13); C, libc only; man page [wall2.1](wall2.1) |
+| [whox.c](whox.c) | `who` for graphical sessions: who runs an X11 server or a Wayland compositor here (Xorg, Xvfb, VNC, ssh -X forwards ...); C, no libraries; man page [whox.1](whox.1) |
 | [msg.c](msg.c) | a stand-in for `msg.exe`, which Windows Home lacks (Cygwin; `WTSSendMessage`); same command line; man page [msg.1](msg.1) |
 | [traceroute-plus.sh](traceroute-plus.sh) | traceroute that also asks each hop about itself |
 | [auth-on-cpbee.sh](auth-on-cpbee.sh) | install or update `auth` and `identity` on cpbee |
@@ -144,7 +145,8 @@ yet. Safe to run again: an existing vault is left alone, so it also updates the 
 `wall` on Debian 13 finds nobody over ssh: there is no utmp, and it asks logind for each session's tty, which logind
 does not have for ssh logins. `wall2` finds the terminals itself (utmp if present, plus the login sessions from
 `/proc`; no libsystemd) and adds the usual GNU extras. C; Linux and Cygwin (on Cygwin, which has no logind, the
-terminals come from the processes' controlling ttys: `/dev/ptyN`).
+terminals come from the processes' controlling ttys: `/dev/ptyN`; the same fallback applies in WSL and containers, which
+have neither a utmp file nor systemd, where `who` and `w` see nobody).
 
 ```bash
 make wall2 && sudo make install-wall2      # setgid tty, so users can write to each other's terminals; + man wall2
@@ -159,6 +161,21 @@ wall2 -G "Lunch is here"                   # also a desktop notification (X11/Wa
 `-G` needs root to reach other users' desktops (their session bus is theirs); you always reach your own.
 Control characters in the message are shown as `^X`; `mesg n` is honoured for other users' terminals (root can
 override it, unless `--respect-mesg`). Exit 0 all delivered, 2 nobody matched, 3 some failed. `man wall2`.
+
+## whox
+
+`who` for displays: which users run an X11 server or a Wayland compositor on this machine, and what kind.
+It reads the traces servers leave (the `/tmp/.X11-unix` and `wayland-N` sockets, `/proc/net/unix` to tell a live
+one from a crashed server's, `/proc` for the holder, and TCP 6000-6063 for `ssh -X` forwards), so it needs no
+library and no X server. Linux and Cygwin. Run as root to see every holder's pid.
+
+```bash
+whox -H                   # USER DISPLAY TYPE SINCE PID WHAT
+whox -t vnc,xvfb,forward  # only those kinds (xorg xwayland xvfb vnc nested xwin forward tcp wayland ...)
+whox -q                   # just the counts;  -l the whole command line;  -a also stale sockets
+```
+
+For the session of a logged-in user (rather than who runs the server) `loginctl list-sessions` shows Type and Display.
 
 ## msg (Windows Home)
 
@@ -180,7 +197,8 @@ make wall2 && sudo make install-wall2   # the C tool wall2 (needs a compiler) + 
 sudo make install-cpbee     # on cpbee: upnp-sync-cmrouter -> /usr/local/sbin, the /router page -> /opt/trafficgraph
                             # (traffic service restarted); the router code itself is ../cmpi-router
 make diff                   # repo against the installed copies
-make check                  # syntax checks and the lan-port, net-login, qr and wall2 tests
+make whox && make install-whox   # who for X11/Wayland sessions + man page
+make check                  # syntax checks and the lan-port, net-login, qr, wall2, msg and whox tests
 ```
 
 ## net-login: ssh, sudo and telnet that answer for you

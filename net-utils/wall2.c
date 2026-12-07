@@ -61,14 +61,12 @@
 #define GUI_NOTIFY_OK 1
 #endif
 
-enum { SRC_UTMP = 1, SRC_LOGIND = 2, SRC_PROCS = 4 };
+enum { SRC_UTMP = 1, SRC_LOGIND = 2, SRC_PROCS = 4, SRC_AUTO = 8 /* resolved after the options are read */ };
 #ifdef __CYGWIN__
-#define AUTO_SOURCES (SRC_UTMP | SRC_PROCS)	/* Cygwin has no logind */
 #define AUTO_TEXT    "utmp,procs"
 #define ROOT_TEXT    "root (or an elevated shell)"
 #else
-#define AUTO_SOURCES (SRC_UTMP | SRC_LOGIND)
-#define AUTO_TEXT    "utmp,logind"
+#define AUTO_TEXT    "utmp,logind, and procs where there is neither a utmp file nor systemd"
 #define ROOT_TEXT    "root"
 #endif
 enum { E_ERR = 1, E_NONE = 2, E_SOME = 3 };	/* exit statuses (0 = all delivered) */
@@ -90,7 +88,7 @@ static struct {
 	struct strlist users, xusers, ttys;
 	gid_t *groups;
 	size_t ngroups;
-} opt = { .sources = AUTO_SOURCES, .timeout = DEF_TIMEOUT };
+} opt = { .sources = SRC_AUTO, .timeout = DEF_TIMEOUT };
 
 static struct term *terms;
 static size_t nterms, capterms;
@@ -237,6 +235,23 @@ static int privileged(void)
 #endif
 }
 
+/*
+ * What "auto" means.  Cygwin has no logind and a utmp that holds nothing live: utmp + procs.  On Linux it is
+ * utmp + logind, plus procs where nothing else can list the logins: no utmp file and not booted by systemd
+ * (WSL, a container, a minimal init), where `who` and `w` see nobody either.
+ */
+static unsigned auto_sources(void)
+{
+#ifdef __CYGWIN__
+	return SRC_UTMP | SRC_PROCS;
+#else
+	unsigned s = SRC_UTMP | SRC_LOGIND;
+	if (access("/var/run/utmp", F_OK) != 0 && access("/run/utmp", F_OK) != 0 && access("/run/systemd/system", F_OK) != 0)
+		s |= SRC_PROCS;
+	return s;
+#endif
+}
+
 /* ---------- finding terminals ---------- */
 
 static void add_term(const char *path, const char *user, unsigned src, const char *session)
@@ -263,7 +278,7 @@ static void add_term(const char *path, const char *user, unsigned src, const cha
 	}
 	struct term *t = &terms[nterms++];
 	memset(t, 0, sizeof *t);
-	snprintf(t->path, sizeof t->path, "%s", real);
+	memcpy(t->path, real, strlen(real) + 1);	/* the length was checked above */
 	if (user && *user) {
 		snprintf(t->user, sizeof t->user, "%s", user);
 	} else {
@@ -1227,7 +1242,7 @@ static void parse_sources(const char *s)
 		die(E_ERR, "out of memory");
 	for (char *tok = strtok_r(copy, ",", &save); tok; tok = strtok_r(NULL, ",", &save)) {
 		if (!strcmp(tok, "auto"))
-			mask |= AUTO_SOURCES;
+			mask |= SRC_AUTO;
 		else if (!strcmp(tok, "all"))
 			mask |= SRC_UTMP | SRC_LOGIND | SRC_PROCS;
 		else if (!strcmp(tok, "utmp"))
@@ -1352,6 +1367,10 @@ int main(int argc, char **argv)
 			fprintf(stderr, "Try '" PROGRAM " --help' for more information.\n");
 			return E_ERR;
 		}
+	}
+	if (opt.sources & SRC_AUTO) {
+		opt.sources &= ~(unsigned)SRC_AUTO;
+		opt.sources |= auto_sources();
 	}
 	if (opt.nobanner && !privileged())
 		die(E_ERR, "--nobanner is for " ROOT_TEXT " only");

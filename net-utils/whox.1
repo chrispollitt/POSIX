@@ -1,0 +1,80 @@
+.TH WHOX 1 "December 2026" "net-utils" "User Commands"
+.SH NAME
+whox \- show who is running a graphical (X11 or Wayland) session
+.SH SYNOPSIS
+.B whox
+[\fIOPTION\fR]...
+.SH DESCRIPTION
+.B whox
+is
+.BR who (1)
+for displays: it lists the X servers and Wayland compositors on this machine, with the user who runs each,
+the display name, the kind, when it started, and its process.  It needs no libraries and does not talk to the
+servers; it reads the traces they leave:
+.TP
+.I /tmp/.X11-unix/Xn
+The socket of display \fB:n\fR.
+.TP
+.I /run/user/UID/wayland-n
+The socket of a Wayland compositor.
+.TP
+.I /proc/net/unix
+Whether anything still listens on a socket (a server that crashed leaves its socket behind: that row is
+hidden, or marked \fB(stale)\fR with \fB\-a\fR), and the socket's inode.
+.TP
+.IR /proc/PID/fd ", " /proc/PID/cmdline
+Which process holds the socket and what it is.  Another user's process can only be looked into by root; for
+those rows the pid is \fB-\fR, the user is the socket's owner, and an X server is still recognized by
+the \fB:n\fR in its command line.
+.TP
+.I /proc/net/tcp
+Listeners on TCP ports 6000\-6063: an \fBssh \-X\fR forward (loopback, shown as \fBforward\fR) or a server
+started with \fB\-listen tcp\fR (\fBtcp\fR).
+.PP
+The kinds are \fBxorg\fR, \fBxwayland\fR, \fBxvfb\fR, \fBvnc\fR (Xvnc, TigerVNC), \fBnested\fR (Xephyr, Xnest),
+\fBxwin\fR, \fBxrdp\fR, \fBx11\fR (an X server of some other name), \fBforward\fR, \fBtcp\fR and \fBwayland\fR.
+The user is whoever runs the server, which for an X server started by a display manager as root is root; for
+the session of a logged-in user use \fBloginctl list-sessions\fR (Type, Display).
+.SH OPTIONS
+.TP
+\fB\-u\fR, \fB\-\-user\fR=\fIUSER\fR[,\fIUSER\fR]
+Only these users.  May be repeated.
+.TP
+\fB\-t\fR, \fB\-\-type\fR=\fITYPE\fR[,\fITYPE\fR]
+Only these kinds.
+.TP
+\fB\-l\fR, \fB\-\-long\fR
+Show the whole command line instead of the program name.
+.TP
+\fB\-a\fR, \fB\-\-all\fR
+Also list sockets that nothing listens on.
+.TP
+\fB\-H\fR, \fB\-\-heading\fR
+Print a line of column headings.
+.TP
+\fB\-q\fR, \fB\-\-count\fR
+Print only the number of users and of displays (\fB# users=1 displays=3\fR).
+.TP
+\fB\-h\fR, \fB\-\-help\fR, \fB\-V\fR, \fB\-\-version\fR
+Usage and version.
+.SH EXIT STATUS
+0 if something was listed, 1 on an error, 2 if no graphical session was found.
+.SH ENVIRONMENT
+.TP
+.B WHOX_X11_DIR, WHOX_RUN_DIR
+Replace \fI/tmp/.X11-unix\fR and \fI/run/user\fR (for testing).
+.SH EXAMPLES
+.nf
+whox -H
+whox -t vnc,xvfb,forward
+whox -q
+sudo whox -l
+.fi
+.SH SEE ALSO
+.BR who (1),
+.BR w (1),
+.BR loginctl (1),
+.BR wall2 (1)
+.SH BUGS
+Linux and Cygwin only (it reads \fI/proc\fR).  Cygwin has no \fI/proc/net\fR, and WSL1 has only empty ones, so there
+stale sockets and ssh forwards are not recognized (WSL2 is a real Linux kernel and has everything).  A server in another mount namespace (a container) is not seen.

@@ -92,6 +92,8 @@ def drain():
     return data.decode("utf-8", "replace")
 
 res["list"] = run(["-S", "procs", "-l", "-T", slave]).stdout
+res["auto_list"] = run(["-l", "-T", slave]).stdout                       # the default sources
+res["utmp_rc"] = run(["-S", "utmp", "-l", "-T", slave]).returncode       # utmp alone must not add procs
 r = run(["-S", "procs", "-T", slave, "-v", "hello", "world"]); res["send_rc"] = r.returncode; res["send_out"] = r.stdout; res["got"] = drain()
 r = run(["-S", "procs", "-T", slave, "-B", "-n", "x"]); res["nobanner_rc"] = r.returncode
 r = run(["-S", "procs", "-T", slave, "-B", "-q", "esc:\x1b[2Jend\x07bell"]); res["esc_rc"] = r.returncode; res["esc"] = drain()
@@ -121,6 +123,17 @@ if [ -s "$SANDBOX/pty.json" ]; then
   check "bell is rung by default"             '[[ "$(pj got)" == *$'"'"'\a'"'"'* ]]'
   check "--verbose reports delivery"          '[[ "$(pj send_out)" == *"delivered"* ]]'
   check "CRLF line ends"                      '[[ "$(pj got)" == *$'"'"'\r\n'"'"'* ]]'
+  t "auto sources"
+  check "-S utmp alone does not look at processes: status 2" '[ "$(pj utmp_rc)" = 2 ]'
+  case "$(uname -s)" in
+  Linux)
+    if [ ! -e /var/run/utmp ] && [ ! -e /run/utmp ] && [ ! -d /run/systemd/system ]; then
+      check "no utmp and no systemd: auto also scans processes" '[[ "$(pj auto_list)" == *"${SLAVE#/dev/}"* ]]'
+    else
+      printf '  skip  auto sources: this system has utmp or systemd, so auto does not scan processes\n'
+    fi ;;
+  *) check "Cygwin: auto includes processes" '[[ "$(pj auto_list)" == *"${SLAVE#/dev/}"* ]]' ;;
+  esac
   t "safety"
   check "ESC and BEL in the message are shown as ^[ and ^G" '[[ "$(pj esc)" == *"esc:^[[2Jend^Gbell"* ]] && [[ "$(pj esc)" != *$'"'"'\x1b'"'"'* ]]'
   t "filters"

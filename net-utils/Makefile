@@ -11,7 +11,8 @@
 #   make wall2 && sudo make install-wall2   install it set-group-ID tty (so users can write to each other's terminals) + man page
 #   make msg && make install-msg   (Cygwin) build and install msg, a stand-in for the msg.exe that Windows Home lacks;
 #                        skipped if this Windows has its own msg.exe (FORCE=1 to install it anyway)
-#   make check           syntax of everything, and the tests that need nothing but a shell (wall2's and msg's too, where there is a C compiler)
+#   make whox && make install-whox   build and install whox (C; who for X11/Wayland sessions) + man page
+#   make check           syntax of everything, and the tests that need nothing but a shell (wall2's, msg's and whox's too, where there is a C compiler)
 #   make diff            repo against the installed copies (what `install` would change)
 #   sudo make uninstall  remove what `install` and `install-cpbee` put in place (not setup-router.sh's own work)
 #
@@ -36,14 +37,15 @@ CFLAGS      ?= -O2 -Wall -Wextra
 WALL2_GROUP ?= $(if $(shell getent group tty 2>/dev/null),tty)
 MANDIR      ?= $(PREFIX)/share/man
 
-.PHONY: all help install uninstall install-tools install-cpbee uninstall-cpbee install-wall2 uninstall-wall2 install-msg uninstall-msg clean check diff
+.PHONY: all help install uninstall install-tools install-cpbee uninstall-cpbee install-wall2 uninstall-wall2 install-msg uninstall-msg install-whox uninstall-whox clean check diff
 
 all help:
 	@echo "tools     -> $(DESTDIR)$(PREFIX)/bin:  $(TOOLS)"
 	@echo "cpbee     -> $(DESTDIR)$(PREFIX)/sbin/upnp-sync-cmrouter, $(DESTDIR)$(TRAFFIC_DIR)/router.{py,html}"
 	@echo "wall2     -> make wall2 && sudo make install-wall2   ($(DESTDIR)$(PREFIX)/bin/wall2, setgid $(WALL2_GROUP), and its man page)"
 	@echo "msg       -> (Cygwin, Windows Home) make msg && make install-msg   (a stand-in for the msg.exe that Home lacks)"
-	@echo "make install | install-cpbee | install-wall2 | install-msg | check | diff | uninstall      (see the top of this Makefile)"
+	@echo "whox      -> make whox && make install-whox   ($(DESTDIR)$(PREFIX)/bin/whox and its man page: who for X11/Wayland sessions)"
+	@echo "make install | install-cpbee | install-wall2 | install-msg | install-whox | check | diff | uninstall      (see the top of this Makefile)"
 
 install: install-tools
 
@@ -81,8 +83,19 @@ install-msg: msg
 uninstall-msg:
 	rm -f $(DESTDIR)$(PREFIX)/bin/msg $(DESTDIR)$(PREFIX)/bin/msg.exe $(DESTDIR)$(MANDIR)/man1/msg.1
 
+whox: whox.c
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ whox.c
+
+install-whox: whox
+	$(INSTALL) -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(MANDIR)/man1
+	$(INSTALL) -m 755 whox $(DESTDIR)$(PREFIX)/bin/
+	$(INSTALL) -m 644 whox.1 $(DESTDIR)$(MANDIR)/man1/
+
+uninstall-whox:
+	rm -f $(DESTDIR)$(PREFIX)/bin/whox $(DESTDIR)$(PREFIX)/bin/whox.exe $(DESTDIR)$(MANDIR)/man1/whox.1
+
 clean:
-	rm -f wall2 wall2.exe msg msg.exe
+	rm -f wall2 wall2.exe msg msg.exe whox whox.exe
 
 install-cpbee:
 	$(INSTALL) -d $(DESTDIR)$(PREFIX)/sbin
@@ -93,7 +106,7 @@ install-cpbee:
 	  if [ -z "$(DESTDIR)" ] && systemctl is-enabled trafficgraph >/dev/null 2>&1; then systemctl restart trafficgraph && echo "trafficgraph restarted"; fi; \
 	else echo "$(TRAFFIC_DIR) not found: traffic graphs are not installed here, the /router page files were skipped"; fi
 
-uninstall: uninstall-cpbee uninstall-wall2 uninstall-msg
+uninstall: uninstall-cpbee uninstall-wall2 uninstall-msg uninstall-whox
 	cd $(DESTDIR)$(PREFIX)/bin && rm -f $(TOOLS) $(MFA_LINKS) $(PORT_LINKS)
 
 uninstall-cpbee:
@@ -108,6 +121,7 @@ check:
 	@python3 -W ignore test/test_netrc_retire.py 2>&1 | tail -3
 	@bash test/test_wall2.sh | tail -3
 	@bash test/test_msg.sh | tail -3
+	@bash test/test_whox.sh | tail -3
 
 diff:
 	@for f in $(TOOLS); do diff -q $$f $(DESTDIR)$(PREFIX)/bin/$$f 2>&1 | sed 's/^/tools: /'; done; true
