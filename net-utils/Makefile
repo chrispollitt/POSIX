@@ -14,7 +14,7 @@
 #   sudo make uninstall  remove what `install` and `install-cpbee` put in place (not setup-router.sh's own work)
 #
 # Variables: PREFIX (/usr/local), DESTDIR (staging root, for packaging or a dry run), TRAFFIC_DIR (/opt/trafficgraph),
-#            CC, CFLAGS (wall2), WALL2_GROUP (tty; empty = install wall2 plain mode 755), MANDIR ($(PREFIX)/share/man).
+#            CC, CFLAGS (wall2), WALL2_GROUP (tty if the system has that group; empty = install wall2 plain mode 755, as on Cygwin), MANDIR ($(PREFIX)/share/man).
 
 PREFIX      ?= /usr/local
 DESTDIR     ?=
@@ -31,7 +31,7 @@ CPR       := ../cmpi-router
 INSTALL   := install
 CC          ?= cc
 CFLAGS      ?= -O2 -Wall -Wextra
-WALL2_GROUP ?= tty
+WALL2_GROUP ?= $(if $(shell getent group tty 2>/dev/null),tty)
 MANDIR      ?= $(PREFIX)/share/man
 
 .PHONY: all help install uninstall install-tools install-cpbee uninstall-cpbee install-wall2 uninstall-wall2 clean check diff

@@ -12,7 +12,10 @@
  *           scope), so a tmux server left behind by an old login is not hit.
  *           (logind's own session files say "private data, do not parse".)
  *   procs   every terminal that is the controlling tty of some process
- *           (also graphical terminals and tmux panes); off by default.
+ *           (also graphical terminals and tmux panes); off by default on
+ *           Linux.  On Cygwin, which has no logind, it is the one that finds
+ *           the sessions (the tty comes from /proc/PID/ctty), so "auto" there
+ *           is utmp + procs.
  *
  * Build:   cc -O2 -Wall -Wextra -o wall2 wall2.c
  * Install setgid tty, like wall, to reach other users' terminals without root:
@@ -20,7 +23,7 @@
  * The extra group is held only while a terminal is opened; the message, the
  * file given with -f and everything else is read with the caller's own group.
  *
- * Linux only (/proc).  See wall2(1) and `wall2 --help`.
+ * Linux and Cygwin (/proc).  See wall2(1) and `wall2 --help`.
  */
 #define _GNU_SOURCE
 #include <ctype.h>
@@ -50,6 +53,15 @@
 #define DEF_TIMEOUT 300
 
 enum { SRC_UTMP = 1, SRC_LOGIND = 2, SRC_PROCS = 4 };
+#ifdef __CYGWIN__
+#define AUTO_SOURCES (SRC_UTMP | SRC_PROCS)	/* Cygwin has no logind */
+#define AUTO_TEXT    "utmp,procs"
+#define ROOT_TEXT    "root (or an elevated shell)"
+#else
+#define AUTO_SOURCES (SRC_UTMP | SRC_LOGIND)
+#define AUTO_TEXT    "utmp,logind"
+#define ROOT_TEXT    "root"
+#endif
 enum { E_ERR = 1, E_NONE = 2, E_SOME = 3 };	/* exit statuses (0 = all delivered) */
 
 struct term {
@@ -69,7 +81,7 @@ static struct {
 	struct strlist users, xusers, ttys;
 	gid_t *groups;
 	size_t ngroups;
-} opt = { .sources = SRC_UTMP | SRC_LOGIND, .timeout = DEF_TIMEOUT };
+} opt = { .sources = AUTO_SOURCES, .timeout = DEF_TIMEOUT };
 
 static struct term *terms;
 static size_t nterms, capterms;
@@ -187,6 +199,34 @@ static void buf_add_safe(struct buf *b, const char *s, size_t n, int crlf)
 	}
 }
 
+/*
+ * Root, or on Cygwin, which has none, an elevated shell: a member of Administrators (gid 544) whose token has a
+ * High (or higher) mandatory level.  Cygwin numbers the levels 0x60000 + the level's RID: High is 0x63000
+ * (S-1-16-12288), System 0x64000.  A plain user, or an administrator in a shell that has not been elevated, is not.
+ */
+static int privileged(void)
+{
+	if (geteuid() == 0)
+		return 1;
+#ifdef __CYGWIN__
+	int n = getgroups(0, NULL), admin = 0, high = 0;
+	if (n > 0) {
+		gid_t *g = xrealloc(NULL, (size_t)n * sizeof *g);
+		n = getgroups(n, g);
+		for (int i = 0; i < n; i++) {
+			if (g[i] == 544)
+				admin = 1;
+			if (g[i] >= 0x63000 && g[i] <= 0x65000)
+				high = 1;
+		}
+		free(g);
+	}
+	return admin && high;
+#else
+	return 0;
+#endif
+}
+
 /* ---------- finding terminals ---------- */
 
 static void add_term(const char *path, const char *user, unsigned src, const char *session)
@@ -253,6 +293,7 @@ static void collect_utmp(void)
 struct proc {
 	pid_t pid, ppid;
 	unsigned long tty;	/* tty_nr of /proc/PID/stat; 0 = none */
+	char ctty[64];		/* Cygwin: the path in /proc/PID/ctty ("" = none) */
 	unsigned long long start;
 	char scope[24];		/* logind session id from the cgroup name */
 };
@@ -315,9 +356,20 @@ static int read_proc(pid_t pid, struct proc *p)
 	p->ppid = ppid;
 	p->tty = (unsigned long)tty;
 	scope_of(pid, p->scope, sizeof p->scope);
+	p->ctty[0] = '\0';
+#ifdef __CYGWIN__
+	/* Cygwin numbers its ttys like Linux's (pty = 136) but names them /dev/ptyN, so ask for the name */
+	snprintf(path, sizeof path, "/proc/%d/ctty", (int)pid);
+	if ((f = fopen(path, "r"))) {
+		if (fgets(p->ctty, sizeof p->ctty, f))
+			p->ctty[strcspn(p->ctty, "\n")] = '\0';
+		fclose(f);
+	}
+#endif
 	return 0;
 }
 
+#ifndef __CYGWIN__
 /* tty_nr -> device path.  pts and the ttyN / ttySN consoles directly, anything else by looking in /dev. */
 static int tty_path(unsigned long nr, char *out, size_t sz)
 {
@@ -358,6 +410,7 @@ static int tty_path(unsigned long nr, char *out, size_t sz)
 	closedir(d);
 	return found;
 }
+#endif
 
 static const struct proc *find_proc(const struct proc *all, size_t n, pid_t pid)
 {
@@ -401,8 +454,14 @@ static void collect_procs(void)
 
 	for (size_t i = 0; i < n; i++) {
 		char path[96];
+#ifdef __CYGWIN__
+		if (!all[i].ctty[0] || strlen(all[i].ctty) >= sizeof path)
+			continue;
+		memcpy(path, all[i].ctty, strlen(all[i].ctty) + 1);
+#else
 		if (!all[i].tty || tty_path(all[i].tty, path, sizeof path) != 0)
 			continue;
+#endif
 		if (opt.sources & SRC_PROCS)
 			add_term(path, NULL, SRC_PROCS, all[i].scope[0] ? all[i].scope : NULL);
 		if ((opt.sources & SRC_LOGIND) && all[i].scope[0]) {
@@ -589,10 +648,10 @@ static void usage(FILE *to)
 "  -s, --skip-self             not the terminal " PROGRAM " is running in\n"
 "  -m, --respect-mesg          leave out terminals with `mesg n`, even for root\n"
 "  -S, --source=LIST           where to look for terminals, comma separated:\n"
-"                                utmp, logind, procs, or auto (utmp,logind; default), all\n"
+"                                utmp, logind, procs, or auto (" AUTO_TEXT "; default), all\n"
 "What is sent:\n"
 "  -f, --file=FILE             read the message from FILE (- is standard input)\n"
-"  -n, --nobanner              leave out the 'Broadcast message' banner (root only)\n"
+"  -n, --nobanner              leave out the 'Broadcast message' banner (" ROOT_TEXT " only)\n"
 "  -B, --no-bell               do not ring the bell\n"
 "  -t, --timeout=SECONDS       give up on a blocked terminal after SECONDS (default %d)\n"
 "What is shown:\n"
@@ -617,7 +676,7 @@ static void parse_sources(const char *s)
 		die(E_ERR, "out of memory");
 	for (char *tok = strtok_r(copy, ",", &save); tok; tok = strtok_r(NULL, ",", &save)) {
 		if (!strcmp(tok, "auto"))
-			mask |= SRC_UTMP | SRC_LOGIND;
+			mask |= AUTO_SOURCES;
 		else if (!strcmp(tok, "all"))
 			mask |= SRC_UTMP | SRC_LOGIND | SRC_PROCS;
 		else if (!strcmp(tok, "utmp"))
@@ -716,8 +775,8 @@ int main(int argc, char **argv)
 			return E_ERR;
 		}
 	}
-	if (opt.nobanner && getuid() != 0)
-		die(E_ERR, "--nobanner is for root only");
+	if (opt.nobanner && !privileged())
+		die(E_ERR, "--nobanner is for " ROOT_TEXT " only");
 
 	/* the terminals */
 	if (opt.sources & SRC_UTMP)

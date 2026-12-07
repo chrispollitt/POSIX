@@ -142,10 +142,12 @@ yet. Safe to run again: an existing vault is left alone, so it also updates the 
 
 `wall` on Debian 13 finds nobody over ssh: there is no utmp, and it asks logind for each session's tty, which logind
 does not have for ssh logins. `wall2` finds the terminals itself (utmp if present, plus the login sessions from
-`/proc`; no libsystemd) and adds the usual GNU extras. C, Linux only.
+`/proc`; no libsystemd) and adds the usual GNU extras. C; Linux and Cygwin (on Cygwin, which has no logind, the
+terminals come from the processes' controlling ttys: `/dev/ptyN`).
 
 ```bash
 make wall2 && sudo make install-wall2      # setgid tty, so users can write to each other's terminals; + man wall2
+                                           # (no tty group, e.g. Cygwin: plain mode 755; you reach your own terminals)
 wall2 "Back in five minutes"               # or: echo text | wall2,  wall2 -f file
 wall2 -l -v                                # who would get it (nothing sent)
 wall2 -u chris,guest -s -t 10 "..."        # only those users, not this terminal, 10 s patience
