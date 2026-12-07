@@ -15,6 +15,7 @@ docstring at the top of the file. Python 3 and bash only; they run on Linux, mac
 | [netrc-retire](netrc-retire) | moves what is left in a `~/.netrc` into `~/.mu-tickets` (names only on screen, never a secret) so the netrc can be deleted; `--apply` makes the changes |
 | [lan-port](lan-port) | open, close and audit the LAN ports of cpbee; called `wan-port` (a symlink) it does the same for the ports cpbee offers to the network upstream of wan0 |
 | [wall2.c](wall2.c) | `wall` that works where utmp is gone and logind knows no tty for ssh sessions (Debian 13); C, libc only; man page [wall2.1](wall2.1) |
+| [msg.c](msg.c) | a stand-in for `msg.exe`, which Windows Home lacks (Cygwin; `WTSSendMessage`); same command line; man page [msg.1](msg.1) |
 | [traceroute-plus.sh](traceroute-plus.sh) | traceroute that also asks each hop about itself |
 | [auth-on-cpbee.sh](auth-on-cpbee.sh) | install or update `auth` and `identity` on cpbee |
 | [cpbee-sudo-mfa-setup.sh](cpbee-sudo-mfa-setup.sh) | make `sudo` on cpbee ask for a one-time code, and turn direct root login off |
@@ -158,6 +159,18 @@ wall2 -G "Lunch is here"                   # also a desktop notification (X11/Wa
 `-G` needs root to reach other users' desktops (their session bus is theirs); you always reach your own.
 Control characters in the message are shown as `^X`; `mesg n` is honoured for other users' terminals (root can
 override it, unless `--respect-mesg`). Exit 0 all delivered, 2 nobody matched, 3 some failed. `man wall2`.
+
+## msg (Windows Home)
+
+Windows Home has no `msg.exe`, but the API it wraps (`WTSSendMessage`) is in every edition. `msg.c` is the same
+command (`msg {user | session | id | @file | *} [/SERVER:x] [/TIME:s] [/V] [/W] [message]`, plus `/L` to list the
+sessions without sending), built under Cygwin. `wall2 -G` uses it when the real one is missing.
+
+```bash
+make msg && make install-msg      # skipped on a Windows that has its own msg.exe (FORCE=1 to install anyway)
+msg \* /TIME:30 "Back in five minutes"
+msg \* /L                         # who would get it
+```
 
 ## Installing: make
 

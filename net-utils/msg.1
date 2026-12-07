@@ -1,0 +1,55 @@
+.TH MSG 1 "December 2026" "net-utils" "User Commands"
+.SH NAME
+msg \- send a message box to the users of a Windows machine (a stand-in for msg.exe)
+.SH SYNOPSIS
+.B msg
+{\fIusername\fR | \fIsessionname\fR | \fIsessionid\fR | @\fIfilename\fR | \fB*\fR}
+[\fB/SERVER:\fIname\fR] [\fB/TIME:\fIseconds\fR] [\fB/V\fR] [\fB/W\fR] [\fB/L\fR] [\fImessage\fR]
+.SH DESCRIPTION
+Windows Home editions do not ship
+.BR msg.exe .
+That program is only a thin wrapper around the \fBWTSSendMessage\fR API, which every edition has, so
+.B msg
+does the same job with the same command line.  It runs under Cygwin (or any Windows build of the same
+source) and is what
+.BR wall2 (1)
+runs for \fB\-\-gui=msg\fR when the real one is missing.
+.PP
+The target picks the sessions: a user name (all that user's sessions; \fBDOMAIN\\user\fR works), a session
+name (\fBConsole\fR, \fBrdp-tcp#0\fR), a session number, \fB@\fIfile\fR with one of those per line, or \fB*\fR for
+every session that has a user.  The message comes from the rest of the command line, or from standard input
+if there is none.  A box titled "Message from USER on HOST HH:MM" appears in each session.  Showing a box in
+another user's session takes an administrator, as with the real thing.
+.SH OPTIONS
+.TP
+.BI /SERVER: name
+Another server (default: this machine).
+.TP
+.BI /TIME: seconds
+How long the box stays up; default 60; 0 means until it is clicked.
+.TP
+.B /V
+Say what is sent where.
+.TP
+.B /W
+Wait until the user clicks OK or the time runs out, and report which.
+.TP
+.B /L
+(An extra.)  List the matching sessions (number, name, state, user) and send nothing.
+.TP
+.BR "/?" ", " \-\-help ", " \-\-version
+Usage and version.
+.PP
+An argument that is not one of these options is part of the message, so \fB"/tmp is full"\fR works.
+.SH EXIT STATUS
+0 if every box was sent; 1 on any error (no matching session, a refused request, a bad option, no message).
+Errors are printed as \fBError [\fIcode\fB]:\fItext\fR, as msg.exe does.
+.SH EXAMPLES
+.nf
+msg * /TIME:30 "Back in five minutes"
+msg chris /W /V "Build finished"
+echo "Reboot at noon" | msg Console
+msg * /L
+.fi
+.SH SEE ALSO
+.BR wall2 (1)

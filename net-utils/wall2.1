@@ -105,7 +105,8 @@ root only your own desktop is reached, and one warning says how many users were 
 .TP
 .B msg
 Windows \fBmsg.exe\fR, run as \fBmsg * /TIME:\fIN\fB\fR (or \fBmsg USER ...\fR for each \fB\-u\fR name), which
-pops a box on the Windows sessions.  Only Cygwin; Windows Home has no \fBmsg.exe\fR.  Other users need an
+pops a box on the Windows sessions.  Only Cygwin.  Windows Home has no \fBmsg.exe\fR; the \fBmsg\fR program
+in net-utils (see \fBmsg\fR(1)) takes its place when it is on the \fBPATH\fR.  Other users need an
 administrator.  The \fB\-x\fR and \fB\-g\fR filters are not applied.
 .RE
 .IP

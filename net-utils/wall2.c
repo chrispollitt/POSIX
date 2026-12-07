@@ -1166,7 +1166,7 @@ static size_t gui_reap(struct guijob *jobs, size_t n)
 			if (opt.verbose)
 				printf(PROGRAM ": gui %s: %s\n", jobs[i].label,
 				       err == ENODEV ? "no notification service on the session bus" :
-				       opt.gui == GUI_MSG ? "msg.exe not found (Windows Home has none)" : "no session bus");
+				       opt.gui == GUI_MSG ? "msg.exe not found (Windows Home has none: make msg install-msg builds a stand-in)" : "no session bus");
 		} else {
 			other++;
 			if (!opt.quiet)

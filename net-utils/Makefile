@@ -9,7 +9,9 @@
 #      `sudo ./bin/setup-router.sh upnp` there installs miniupnpd, the systemd units and the firewall rules itself.
 #   make wall2           build wall2 (C; wall that works where utmp is gone and logind knows no tty for ssh sessions)
 #   make wall2 && sudo make install-wall2   install it set-group-ID tty (so users can write to each other's terminals) + man page
-#   make check           syntax of everything, and the tests that need nothing but a shell (wall2's too, where there is a C compiler)
+#   make msg && make install-msg   (Cygwin) build and install msg, a stand-in for the msg.exe that Windows Home lacks;
+#                        skipped if this Windows has its own msg.exe (FORCE=1 to install it anyway)
+#   make check           syntax of everything, and the tests that need nothing but a shell (wall2's and msg's too, where there is a C compiler)
 #   make diff            repo against the installed copies (what `install` would change)
 #   sudo make uninstall  remove what `install` and `install-cpbee` put in place (not setup-router.sh's own work)
 #
@@ -34,13 +36,14 @@ CFLAGS      ?= -O2 -Wall -Wextra
 WALL2_GROUP ?= $(if $(shell getent group tty 2>/dev/null),tty)
 MANDIR      ?= $(PREFIX)/share/man
 
-.PHONY: all help install uninstall install-tools install-cpbee uninstall-cpbee install-wall2 uninstall-wall2 clean check diff
+.PHONY: all help install uninstall install-tools install-cpbee uninstall-cpbee install-wall2 uninstall-wall2 install-msg uninstall-msg clean check diff
 
 all help:
 	@echo "tools     -> $(DESTDIR)$(PREFIX)/bin:  $(TOOLS)"
 	@echo "cpbee     -> $(DESTDIR)$(PREFIX)/sbin/upnp-sync-cmrouter, $(DESTDIR)$(TRAFFIC_DIR)/router.{py,html}"
 	@echo "wall2     -> make wall2 && sudo make install-wall2   ($(DESTDIR)$(PREFIX)/bin/wall2, setgid $(WALL2_GROUP), and its man page)"
-	@echo "make install | install-cpbee | install-wall2 | check | diff | uninstall      (see the top of this Makefile)"
+	@echo "msg       -> (Cygwin, Windows Home) make msg && make install-msg   (a stand-in for the msg.exe that Home lacks)"
+	@echo "make install | install-cpbee | install-wall2 | install-msg | check | diff | uninstall      (see the top of this Makefile)"
 
 install: install-tools
 
@@ -62,8 +65,24 @@ install-wall2: wall2
 uninstall-wall2:
 	rm -f $(DESTDIR)$(PREFIX)/bin/wall2 $(DESTDIR)$(MANDIR)/man1/wall2.1
 
+# msg: Cygwin only (the Windows WTS API); leaves a Windows that has its own msg.exe alone unless FORCE=1
+msg: msg.c
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ msg.c -lwtsapi32
+
+install-msg: msg
+	@if [ -z "$(FORCE)" ] && [ -e "$$(cygpath -S 2>/dev/null)/msg.exe" ]; then \
+	  echo "this Windows has its own msg.exe; not installing the stand-in (FORCE=1 to install it anyway)"; \
+	else \
+	  $(INSTALL) -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(MANDIR)/man1 && \
+	  $(INSTALL) -m 755 msg $(DESTDIR)$(PREFIX)/bin/ && \
+	  $(INSTALL) -m 644 msg.1 $(DESTDIR)$(MANDIR)/man1/ && echo "installed msg"; \
+	fi
+
+uninstall-msg:
+	rm -f $(DESTDIR)$(PREFIX)/bin/msg $(DESTDIR)$(PREFIX)/bin/msg.exe $(DESTDIR)$(MANDIR)/man1/msg.1
+
 clean:
-	rm -f wall2
+	rm -f wall2 wall2.exe msg msg.exe
 
 install-cpbee:
 	$(INSTALL) -d $(DESTDIR)$(PREFIX)/sbin
@@ -74,7 +93,7 @@ install-cpbee:
 	  if [ -z "$(DESTDIR)" ] && systemctl is-enabled trafficgraph >/dev/null 2>&1; then systemctl restart trafficgraph && echo "trafficgraph restarted"; fi; \
 	else echo "$(TRAFFIC_DIR) not found: traffic graphs are not installed here, the /router page files were skipped"; fi
 
-uninstall: uninstall-cpbee uninstall-wall2
+uninstall: uninstall-cpbee uninstall-wall2 uninstall-msg
 	cd $(DESTDIR)$(PREFIX)/bin && rm -f $(TOOLS) $(MFA_LINKS) $(PORT_LINKS)
 
 uninstall-cpbee:
@@ -88,6 +107,7 @@ check:
 	@python3 test/test_qr.py </dev/null 2>&1 | tail -3
 	@python3 -W ignore test/test_netrc_retire.py 2>&1 | tail -3
 	@bash test/test_wall2.sh | tail -3
+	@bash test/test_msg.sh | tail -3
 
 diff:
 	@for f in $(TOOLS); do diff -q $$f $(DESTDIR)$(PREFIX)/bin/$$f 2>&1 | sed 's/^/tools: /'; done; true
