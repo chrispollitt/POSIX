@@ -136,6 +136,68 @@ else
   t "delivery to a pty"; bad "pty helper produced nothing"; cat "$SANDBOX/pty.err"
 fi
 
+# The desktop channel: a stub org.freedesktop.Notifications on a private session bus (dbus-run-session), so
+# nothing reaches a real desktop.  Needs dbus-run-session and python3 with the dbus and gi modules.
+t "gui notify"
+if [ "$(uname -s)" = Linux ] && command -v dbus-run-session >/dev/null && python3 -I -c 'import dbus, gi' 2>/dev/null; then
+cat > "$SANDBOX/guistub.py" <<'PY'
+import sys, os, json, subprocess, threading
+import dbus, dbus.service
+from dbus.mainloop.glib import DBusGMainLoop
+from gi.repository import GLib
+W, out = sys.argv[1], sys.argv[2]
+me = os.environ["USER_UNDER_TEST"]
+DBusGMainLoop(set_as_default=True)
+bus = dbus.SessionBus()
+calls = []
+class Notif(dbus.service.Object):
+    @dbus.service.method("org.freedesktop.Notifications", in_signature="susssasa{sv}i", out_signature="u")
+    def Notify(self, app, rid, icon, summary, body, actions, hints, expire):
+        calls.append(dict(app=str(app), rid=int(rid), icon=str(icon), summary=str(summary), body=str(body),
+                          actions=[str(a) for a in actions], hints={str(k): int(v) for k, v in hints.items()},
+                          expire=int(expire)))
+        return dbus.UInt32(len(calls))
+name = dbus.service.BusName("org.freedesktop.Notifications", bus)
+obj = Notif(bus, "/org/freedesktop/Notifications")
+threading.Thread(target=GLib.MainLoop().run, daemon=True).start()
+base = [W, "-S", "utmp", "-T", "/dev/no-such-tty"]       # no terminal can match: only the desktop channel
+def run(args, **kw):
+    return subprocess.run(base + args, capture_output=True, text=True, stdin=subprocess.DEVNULL, **kw)
+res = {}
+r = run(["-G", "-u", me, "-q", "hello <b>world</b> & more"]); res["rc1"] = r.returncode; res["n1"] = len(calls)
+res["call"] = calls[0] if calls else {}
+r = run(["-G=notify", "-u", me, "-q", "x"]); res["rc_bad"] = r.returncode
+r = run(["-Gnotify", "-u", me, "-q", "line1\nesc:\x1b[2J end"]); res["rc2"] = r.returncode; res["call2"] = calls[-1] if calls else {}
+r = run(["-G", "-l", "-v", "-u", me]); res["list"] = r.stdout; res["list_rc"] = r.returncode
+r = run(["-G", "-x", me, "-q", "x"]); res["rc_excl"] = r.returncode
+n = len(calls)
+r = run(["-Gmsg", "-u", me, "-q", "x"]); res["rc_msg"] = r.returncode; res["msg_err"] = r.stderr; res["n_msg"] = len(calls) - n
+bus.release_name("org.freedesktop.Notifications")
+r = run(["-G", "-u", me, "-v", "x"]); res["rc_nosvc"] = r.returncode; res["nosvc_out"] = r.stdout
+json.dump(res, open(out, "w"))
+PY
+USER_UNDER_TEST="$ME" dbus-run-session -- python3 -I "$SANDBOX/guistub.py" "$W" "$SANDBOX/gui.json" > "$SANDBOX/gui.out" 2>&1
+gj() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); v=d
+for k in sys.argv[2:]: v=v[k]
+print(v, end="")' "$SANDBOX/gui.json" "$@"; }
+if [ -s "$SANDBOX/gui.json" ]; then
+  check "a notification arrives: status 0, one call"        '[ "$(gj rc1)" = 0 ] && [ "$(gj n1)" = 1 ]'
+  check "app name, summary and critical urgency"           '[ "$(gj call app)" = wall2 ] && [[ "$(gj call summary)" == "Broadcast message from $ME@"* ]] && [ "$(gj call hints urgency)" = 2 ]'
+  check "markup in the message is escaped"                  '[ "$(gj call body)" = "hello &lt;b&gt;world&lt;/b&gt; &amp; more" ]'
+  check "never expires, no actions, an icon"               '[ "$(gj call expire)" = 0 ] && [ "$(gj call actions)" = "[]" ] && [ -n "$(gj call icon)" ]'
+  check "-G=notify is not a mode: status 1"                 '[ "$(gj rc_bad)" = 1 ]'
+  check "-Gnotify: newline kept, ESC shown as ^["          '[ "$(gj rc2)" = 0 ] && [ "$(gj call2 body)" = $'"'"'line1\nesc:^[[2J end'"'"' ]'
+  check "--list --gui shows the user as (gui) notify"       '[ "$(gj list_rc)" = 0 ] && [[ "$(gj list)" == *"$ME"*"(gui)"*"notify"* ]]'
+  check "--exclude-user leaves the desktop out: status 2"   '[ "$(gj rc_excl)" = 2 ]'
+  check "--gui=msg is Cygwin only: status 1, nothing sent"  '[ "$(gj rc_msg)" = 1 ] && [ "$(gj n_msg)" = 0 ]'
+  check "no notification service: status 2, said with -v"   '[ "$(gj rc_nosvc)" = 2 ] && [[ "$(gj nosvc_out)" == *"no notification service"* ]]'
+else
+  bad "gui stub produced nothing"; cat "$SANDBOX/gui.out"
+fi
+else
+  printf '  skip  gui notify: needs Linux, dbus-run-session and python3 dbus + gi\n'
+fi
+
 echo
 echo "wall2 tests: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

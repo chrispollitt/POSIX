@@ -152,8 +152,10 @@ wall2 "Back in five minutes"               # or: echo text | wall2,  wall2 -f fi
 wall2 -l -v                                # who would get it (nothing sent)
 wall2 -u chris,guest -s -t 10 "..."        # only those users, not this terminal, 10 s patience
 wall2 -S all -T pts/3 "..."                # also graphical terminals and tmux panes; one terminal only
+wall2 -G "Lunch is here"                   # also a desktop notification (X11/Wayland, over D-Bus); on Cygwin, msg.exe
 ```
 
+`-G` needs root to reach other users' desktops (their session bus is theirs); you always reach your own.
 Control characters in the message are shown as `^X`; `mesg n` is honoured for other users' terminals (root can
 override it, unless `--respect-mesg`). Exit 0 all delivered, 2 nobody matched, 3 some failed. `man wall2`.
 

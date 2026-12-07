@@ -36,12 +36,16 @@
 #include <poll.h>
 #include <pwd.h>
 #include <stdarg.h>
+#include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
 #include <sys/types.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -51,6 +55,11 @@
 #define VERSION     "0.1"
 #define MAX_MESSAGE (64 * 1024)
 #define DEF_TIMEOUT 300
+
+/* the notify channel speaks little-endian D-Bus and needs a Linux-style /run/user */
+#if !defined(__CYGWIN__) && defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+#define GUI_NOTIFY_OK 1
+#endif
 
 enum { SRC_UTMP = 1, SRC_LOGIND = 2, SRC_PROCS = 4 };
 #ifdef __CYGWIN__
@@ -76,7 +85,7 @@ struct strlist { char **v; size_t n; };
 
 static struct {
 	unsigned sources;
-	int timeout, nobanner, nobell, list, verbose, quiet, skip_self, respect_mesg;
+	int timeout, nobanner, nobell, list, verbose, quiet, skip_self, respect_mesg, gui;
 	const char *file;
 	struct strlist users, xusers, ttys;
 	gid_t *groups;
@@ -159,9 +168,10 @@ static void buf_puts(struct buf *b, const char *s) { buf_add(b, s, strlen(s)); }
 /*
  * Add S to B so a terminal can do nothing with it but show it: control
  * characters become ^X, DEL becomes ^?, C1 controls (and bytes that are not
- * UTF-8) become '?'.  Tabs pass; with CRLF a newline becomes CR LF.
+ * UTF-8) become '?'.  Tabs pass.  NL says what a newline becomes: 0 a space,
+ * 1 CR LF, 2 stays a newline.
  */
-static void buf_add_safe(struct buf *b, const char *s, size_t n, int crlf)
+static void buf_add_safe(struct buf *b, const char *s, size_t n, int nl)
 {
 	int cont = 0;
 	for (size_t i = 0; i < n; i++) {
@@ -175,7 +185,7 @@ static void buf_add_safe(struct buf *b, const char *s, size_t n, int crlf)
 			cont = 0;	/* broken sequence: treat C as a fresh byte */
 		}
 		if (c == '\n') {
-			buf_puts(b, crlf ? "\r\n" : " ");
+			buf_puts(b, nl == 1 ? "\r\n" : nl == 2 ? "\n" : " ");
 		} else if (c == '\t') {
 			buf_puts(b, "\t");
 		} else if (c < 0x20) {
@@ -498,23 +508,31 @@ static int user_in_group(const char *user, gid_t gid)
 	return 0;
 }
 
-static int selected(const struct term *t, const dev_t *own, size_t nown)
+/* does the user pass -u, -x and -g? */
+static int user_ok(const char *user)
 {
-	struct stat st;
-
-	if (opt.users.n && !list_has(&opt.users, t->user))
+	if (opt.users.n && !list_has(&opt.users, user))
 		return 0;
-	if (opt.xusers.n && list_has(&opt.xusers, t->user))
-		return 0;
-	if (opt.ttys.n && !list_has(&opt.ttys, t->path + 5) && !list_has(&opt.ttys, t->path))
+	if (opt.xusers.n && list_has(&opt.xusers, user))
 		return 0;
 	if (opt.ngroups) {
 		int ok = 0;
 		for (size_t i = 0; i < opt.ngroups && !ok; i++)
-			ok = user_in_group(t->user, opt.groups[i]);
+			ok = user_in_group(user, opt.groups[i]);
 		if (!ok)
 			return 0;
 	}
+	return 1;
+}
+
+static int selected(const struct term *t, const dev_t *own, size_t nown)
+{
+	struct stat st;
+
+	if (!user_ok(t->user))
+		return 0;
+	if (opt.ttys.n && !list_has(&opt.ttys, t->path + 5) && !list_has(&opt.ttys, t->path))
+		return 0;
 	for (size_t i = 0; i < nown; i++)
 		if (opt.skip_self && own[i] == t->rdev)
 			return 0;
@@ -553,20 +571,24 @@ static void read_fd(int fd, struct buf *b)
 	}
 }
 
+/* who is sending: the invoking user (SUDO_USER, when root got here by sudo) */
+static const char *sender_name(void)
+{
+	struct passwd *pw;
+	if (getuid() == 0 && getenv("SUDO_USER"))
+		return getenv("SUDO_USER");
+	pw = getpwuid(getuid());
+	return pw ? pw->pw_name : "someone";
+}
+
 static void build_banner(struct buf *out)
 {
 	char host[HOST_NAME_MAX + 1] = "", datebuf[64], line[1024];
-	const char *from = NULL, *tty = ttyname(STDIN_FILENO);
+	const char *from = sender_name(), *tty = ttyname(STDIN_FILENO);
 	time_t now = time(NULL);
 	struct tm tm;
 
 	gethostname(host, sizeof host - 1);
-	if (getuid() == 0 && getenv("SUDO_USER"))
-		from = getenv("SUDO_USER");
-	if (!from) {
-		struct passwd *pw = getpwuid(getuid());
-		from = pw ? pw->pw_name : "someone";
-	}
 	if (tty && strncmp(tty, "/dev/", 5) == 0)
 		tty += 5;
 	else
@@ -603,10 +625,13 @@ static int deliver(const struct term *t, const char *msg, size_t len)
 	if (priv_gid != (gid_t)-1 && setegid(priv_gid) != 0)
 		priv_gid = (gid_t)-1;	/* carry on with our own group; the open decides */
 	fd = open(t->path, O_WRONLY | O_NONBLOCK | O_NOCTTY);
-	if (priv_gid != (gid_t)-1)
-		setegid(getgid());
 	if (fd < 0)
 		return errno;
+	if (priv_gid != (gid_t)-1 && setegid(getgid()) != 0) {	/* give the extra group back; if we cannot, do not write */
+		int e = errno;
+		close(fd);
+		return e;
+	}
 	if (fstat(fd, &st) != 0 || !S_ISCHR(st.st_mode) || st.st_rdev != t->rdev || !isatty(fd))
 		return ENOTTY;
 
@@ -632,6 +657,529 @@ static int deliver(const struct term *t, const char *msg, size_t len)
 	return 0;
 }
 
+/* ---------- the GUI channel (-G) ---------- */
+
+/*
+ * Linux, "notify": a desktop notification on each user's session bus
+ * (org.freedesktop.Notifications.Notify), which X11 and Wayland desktops both implement.  The D-Bus wire
+ * protocol is spoken directly (a few dozen lines, no libdbus/libsystemd): EXTERNAL authentication, Hello, Notify.
+ * To reach another user, wall2 must be root: it switches to that uid in a child process before connecting,
+ * because the bus authenticates by uid.
+ *
+ * Cygwin, "msg": the Windows msg.exe, which pops a box on the Windows sessions (Windows Home has no msg.exe).
+ */
+enum { GUI_NONE = 0, GUI_NOTIFY = 1, GUI_MSG = 2 };
+
+struct guijob { pid_t pid; char label[64]; };
+
+static void job_add(struct guijob **j, size_t *n, size_t *cap, pid_t pid, const char *label)
+{
+	if (*n == *cap) {
+		*cap = *cap ? *cap * 2 : 8;
+		*j = xrealloc(*j, *cap * sizeof **j);
+	}
+	(*j)[*n].pid = pid;
+	snprintf((*j)[*n].label, sizeof (*j)[*n].label, "%s", label);
+	(*n)++;
+}
+
+static void sanitize_for_gui(struct buf *out, const char *s, size_t n)
+{
+	buf_add_safe(out, s, n, 2);	/* control characters shown as ^X, newlines kept */
+}
+
+#ifdef GUI_NOTIFY_OK
+
+struct guiuser { uid_t uid; char name[64]; };
+
+static void gui_add(struct guiuser **l, size_t *n, size_t *cap, uid_t uid)
+{
+	struct passwd *pw = getpwuid(uid);
+	if (!pw || !user_ok(pw->pw_name))
+		return;
+	for (size_t i = 0; i < *n; i++)
+		if ((*l)[i].uid == uid)
+			return;
+	if (*n == *cap) {
+		*cap = *cap ? *cap * 2 : 8;
+		*l = xrealloc(*l, *cap * sizeof **l);
+	}
+	(*l)[*n].uid = uid;
+	snprintf((*l)[*n].name, sizeof (*l)[*n].name, "%s", pw->pw_name);
+	(*n)++;
+}
+
+/* users who have a session bus: /run/user/UID/bus, and our own if DBUS_SESSION_BUS_ADDRESS is set */
+static size_t collect_gui(struct guiuser **out)
+{
+	size_t n = 0, cap = 0;
+	DIR *d = opendir("/run/user");
+	struct dirent *de;
+	const char *env = getenv("DBUS_SESSION_BUS_ADDRESS");
+
+	*out = NULL;
+	while (d && (de = readdir(d))) {
+		char *end, path[64];
+		struct stat st;
+		long v = strtol(de->d_name, &end, 10);
+		if (!de->d_name[0] || *end || v < 0)
+			continue;
+		snprintf(path, sizeof path, "/run/user/%ld/bus", v);
+		if (stat(path, &st) == 0 && S_ISSOCK(st.st_mode))
+			gui_add(out, &n, &cap, (uid_t)v);
+	}
+	if (d)
+		closedir(d);
+	if (env && *env)
+		gui_add(out, &n, &cap, getuid());
+	return n;
+}
+
+/* --- minimal D-Bus (little-endian) --- */
+
+static void b_align(struct buf *b, size_t n)
+{
+	while (b->len % n)
+		buf_add(b, "", 1);
+}
+static void b_byte(struct buf *b, unsigned char v) { buf_add(b, (const char *)&v, 1); }
+static void b_u32(struct buf *b, uint32_t v) { b_align(b, 4); buf_add(b, (const char *)&v, 4); }
+static void b_str(struct buf *b, const char *s)
+{
+	size_t n = strlen(s);
+	b_u32(b, (uint32_t)n);
+	buf_add(b, s, n + 1);
+}
+static void b_sig(struct buf *b, const char *s)
+{
+	size_t n = strlen(s);
+	b_byte(b, (unsigned char)n);
+	buf_add(b, s, n + 1);
+}
+
+/* a header field: STRUCT(BYTE code, VARIANT value) */
+static void hfield(struct buf *f, unsigned char code, char type, const char *val)
+{
+	char sg[2] = { type, 0 };
+	b_align(f, 8);
+	b_byte(f, code);
+	if (type == 'g') {
+		b_sig(f, "g");
+		b_sig(f, val);
+	} else {
+		b_sig(f, sg);
+		b_str(f, val);
+	}
+}
+
+static void build_call(struct buf *m, uint32_t serial, const char *dest, const char *path, const char *iface,
+		       const char *member, const char *sig, const struct buf *body)
+{
+	struct buf f = { 0 };
+	unsigned char fixed[12] = { 'l', 1, 0, 1 };
+	uint32_t blen = body ? (uint32_t)body->len : 0, flen;
+
+	hfield(&f, 1, 'o', path);
+	hfield(&f, 2, 's', iface);
+	hfield(&f, 3, 's', member);
+	hfield(&f, 6, 's', dest);
+	if (sig && *sig)
+		hfield(&f, 8, 'g', sig);
+	flen = (uint32_t)f.len;
+	memcpy(fixed + 4, &blen, 4);
+	memcpy(fixed + 8, &serial, 4);
+	buf_add(m, (const char *)fixed, 12);
+	buf_add(m, (const char *)&flen, 4);
+	buf_add(m, f.p, f.len);
+	b_align(m, 8);
+	if (body && body->len)
+		buf_add(m, body->p, body->len);
+	free(f.p);
+}
+
+static int read_exact(int fd, void *p, size_t n)
+{
+	char *c = p;
+	while (n) {
+		ssize_t r = read(fd, c, n);
+		if (r > 0) {
+			c += r;
+			n -= (size_t)r;
+		} else if (r == 0) {
+			errno = ECONNRESET;
+			return -1;
+		} else if (errno == EINTR) {
+			continue;
+		} else {
+			if (errno == EAGAIN || errno == EWOULDBLOCK)
+				errno = ETIMEDOUT;
+			return -1;
+		}
+	}
+	return 0;
+}
+
+static int send_all(int fd, const void *p, size_t n)
+{
+	const char *c = p;
+	while (n) {
+		ssize_t w = send(fd, c, n, MSG_NOSIGNAL);
+		if (w > 0) {
+			c += w;
+			n -= (size_t)w;
+		} else if (w < 0 && errno == EINTR) {
+			continue;
+		} else {
+			if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+				errno = ETIMEDOUT;
+			return -1;
+		}
+	}
+	return 0;
+}
+
+struct reply { int type; uint32_t reply_serial; char err[96]; };
+
+static int read_reply(int fd, struct reply *r)
+{
+	unsigned char h[16], *m;
+	uint32_t blen, flen;
+	size_t hdr, total, pos, end;
+
+	if (read_exact(fd, h, 16))
+		return -1;
+	if (h[0] != 'l' || h[3] != 1) {
+		errno = EPROTO;
+		return -1;
+	}
+	memcpy(&blen, h + 4, 4);
+	memcpy(&flen, h + 12, 4);
+	if (flen > 65536 || blen > (1u << 20)) {
+		errno = EPROTO;
+		return -1;
+	}
+	hdr = (16 + (size_t)flen + 7) & ~(size_t)7;
+	total = hdr + blen;
+	m = xrealloc(NULL, total);
+	memcpy(m, h, 16);
+	if (read_exact(fd, m + 16, total - 16)) {
+		int e = errno;
+		free(m);
+		errno = e;
+		return -1;
+	}
+	r->type = m[1];
+	r->reply_serial = 0;
+	r->err[0] = '\0';
+	pos = 16;
+	end = 16 + (size_t)flen;
+	while (pos < end) {
+		unsigned code, sl;
+		char sc;
+		pos = (pos + 7) & ~(size_t)7;
+		if (pos + 3 > end)
+			break;
+		code = m[pos++];
+		sl = m[pos++];
+		if (!sl || pos + sl + 1 > end)
+			break;
+		sc = (char)m[pos];
+		pos += sl + 1;
+		if (sc == 'u') {
+			pos = (pos + 3) & ~(size_t)3;
+			if (pos + 4 > end)
+				break;
+			if (code == 5)
+				memcpy(&r->reply_serial, m + pos, 4);
+			pos += 4;
+		} else if (sc == 's' || sc == 'o') {
+			uint32_t n;
+			pos = (pos + 3) & ~(size_t)3;
+			if (pos + 4 > end)
+				break;
+			memcpy(&n, m + pos, 4);
+			pos += 4;
+			if ((size_t)n + 1 > end - pos)
+				break;
+			if (code == 4)
+				snprintf(r->err, sizeof r->err, "%.*s", (int)n, (const char *)m + pos);
+			pos += (size_t)n + 1;
+		} else if (sc == 'g') {
+			if (pos >= end)
+				break;
+			pos += 1 + (size_t)m[pos] + 1;
+		} else {
+			break;
+		}
+	}
+	free(m);
+	return 0;
+}
+
+/* send a call and wait for its reply: 0 ok; ENODEV nobody owns the service; EPROTO any other D-Bus error */
+static int bus_call(int fd, uint32_t serial, const struct buf *msg)
+{
+	struct reply r;
+	if (send_all(fd, msg->p, msg->len))
+		return errno;
+	for (int i = 0; i < 64; i++) {	/* skip signals such as NameAcquired */
+		if (read_reply(fd, &r))
+			return errno ? errno : EPROTO;
+		if ((r.type == 2 || r.type == 3) && r.reply_serial == serial) {
+			if (r.type == 2)
+				return 0;
+			return strstr(r.err, "ServiceUnknown") || strstr(r.err, "NameHasNoOwner") ? ENODEV : EPROTO;
+		}
+	}
+	return EPROTO;
+}
+
+/* where the session bus is: our own DBUS_SESSION_BUS_ADDRESS (path or abstract), else /run/user/UID/bus */
+static int bus_connect(uid_t uid)
+{
+	struct sockaddr_un sa;
+	socklen_t len;
+	const char *addr = uid == getuid() ? getenv("DBUS_SESSION_BUS_ADDRESS") : NULL;
+	struct timeval tv = { 5, 0 };
+	int fd;
+
+	memset(&sa, 0, sizeof sa);
+	sa.sun_family = AF_UNIX;
+	if (addr && !strncmp(addr, "unix:path=", 10)) {
+		size_t n = strcspn(addr + 10, ",;");
+		if (n >= sizeof sa.sun_path)
+			return -ENAMETOOLONG;
+		memcpy(sa.sun_path, addr + 10, n);
+		len = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + n + 1);
+	} else if (addr && !strncmp(addr, "unix:abstract=", 14)) {
+		size_t n = strcspn(addr + 14, ",;");
+		if (n + 1 >= sizeof sa.sun_path)
+			return -ENAMETOOLONG;
+		memcpy(sa.sun_path + 1, addr + 14, n);	/* sun_path[0] stays NUL: abstract */
+		len = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + 1 + n);
+	} else {
+		snprintf(sa.sun_path, sizeof sa.sun_path, "/run/user/%u/bus", (unsigned)uid);
+		len = (socklen_t)sizeof sa;
+	}
+	fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	if (fd < 0)
+		return -errno;
+	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+	setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+	if (connect(fd, (struct sockaddr *)&sa, len) != 0) {
+		int e = errno;
+		close(fd);
+		return -e;
+	}
+	return fd;
+}
+
+static void xml_escape(struct buf *out, const char *s, size_t n)
+{
+	for (size_t i = 0; i < n; i++) {
+		switch (s[i]) {
+		case '&': buf_puts(out, "&amp;"); break;
+		case '<': buf_puts(out, "&lt;"); break;
+		case '>': buf_puts(out, "&gt;"); break;
+		default: buf_add(out, s + i, 1);
+		}
+	}
+}
+
+/* in a child: show SUMMARY/TEXT as USER's notification.  0 on success, else an errno-style code. */
+static int gui_notify_child(const struct guiuser *u, const char *summary, const char *text)
+{
+	char dec[16], hex[40], line[256], resp[256];
+	struct buf call = { 0 }, body = { 0 };
+	size_t n = 0, lenpos, start;
+	int fd, rc;
+
+	if (u->uid != getuid()) {
+		struct passwd *pw = getpwuid(u->uid);
+		if (geteuid() != 0)
+			return EPERM;
+		if (!pw || initgroups(pw->pw_name, pw->pw_gid) != 0 || setgid(pw->pw_gid) != 0 ||
+		    setuid(u->uid) != 0 || geteuid() != u->uid)
+			return errno ? errno : EPERM;
+	}
+	fd = bus_connect(u->uid);
+	if (fd < 0)
+		return -fd;
+
+	/* EXTERNAL: the uid as decimal text, hex-encoded; then BEGIN */
+	snprintf(dec, sizeof dec, "%u", (unsigned)geteuid());
+	for (size_t i = 0; dec[i]; i++)
+		snprintf(hex + 2 * i, 3, "%02x", (unsigned char)dec[i]);
+	line[0] = '\0';	/* the protocol starts with one NUL byte */
+	n = (size_t)snprintf(line + 1, sizeof line - 1, "AUTH EXTERNAL %s\r\n", hex) + 1;
+	if (send_all(fd, line, n))
+		return errno;
+	for (n = 0; n < sizeof resp - 1; n++) {
+		if (read_exact(fd, resp + n, 1))
+			return errno;
+		if (resp[n] == '\n')
+			break;
+	}
+	resp[n < sizeof resp - 1 ? n : sizeof resp - 1] = '\0';
+	if (strncmp(resp, "OK ", 3) != 0)
+		return EACCES;
+	if (send_all(fd, "BEGIN\r\n", 7))
+		return errno;
+
+	build_call(&call, 1, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "Hello", NULL, NULL);
+	if ((rc = bus_call(fd, 1, &call)) != 0)
+		return rc;
+
+	/* Notify(s app_name, u replaces_id, s icon, s summary, s body, as actions, a{sv} hints, i expire) */
+	b_str(&body, PROGRAM);
+	b_u32(&body, 0);
+	b_str(&body, "dialog-information");
+	b_str(&body, summary);
+	b_str(&body, text);
+	b_u32(&body, 0);			/* no actions */
+	b_u32(&body, 0);			/* hints: length, patched below */
+	lenpos = body.len - 4;
+	b_align(&body, 8);
+	start = body.len;
+	b_str(&body, "urgency");		/* {"urgency": byte 2}: critical, so it stays until dismissed */
+	b_sig(&body, "y");
+	b_byte(&body, 2);
+	{
+		uint32_t hl = (uint32_t)(body.len - start);
+		memcpy(body.p + lenpos, &hl, 4);
+	}
+	b_u32(&body, 0);			/* expire_timeout 0: never */
+	call.len = 0;
+	build_call(&call, 2, "org.freedesktop.Notifications", "/org/freedesktop/Notifications",
+		   "org.freedesktop.Notifications", "Notify", "susssasa{sv}i", &body);
+	rc = bus_call(fd, 2, &call);
+	close(fd);
+	return rc;
+}
+#endif /* GUI_NOTIFY_OK */
+
+#ifdef __CYGWIN__
+/* in a child: run msg.exe for WHO ("*" = every session); does not return */
+static void gui_msg_exec(const char *who, const char *text)
+{
+	char timearg[32];
+	static const char *const exes[] = { "/cygdrive/c/Windows/System32/msg.exe", "/cygdrive/c/Windows/Sysnative/msg.exe" };
+
+	snprintf(timearg, sizeof timearg, "/TIME:%d", opt.timeout ? opt.timeout : 1);
+	for (size_t i = 0; i < sizeof exes / sizeof *exes; i++)
+		if (access(exes[i], X_OK) == 0)
+			execl(exes[i], "msg", who, timearg, text, (char *)NULL);
+	execlp("msg", "msg", who, timearg, text, (char *)NULL);
+	_exit(127);
+}
+#endif
+
+/* list who the GUI channel would reach; returns how many */
+static size_t gui_list(void)
+{
+	size_t n = 0;
+#ifdef GUI_NOTIFY_OK
+	if (opt.gui == GUI_NOTIFY) {
+		struct guiuser *u;
+		n = collect_gui(&u);
+		for (size_t i = 0; i < n; i++)
+			printf("%-16s %-10s %-8s %s\n", u[i].name, "(gui)", "-", "notify");
+		free(u);
+	}
+#endif
+#ifdef __CYGWIN__
+	if (opt.gui == GUI_MSG) {
+		n = opt.users.n ? opt.users.n : 1;
+		for (size_t i = 0; i < n; i++)
+			printf("%-16s %-10s %-8s %s\n", opt.users.n ? opt.users.v[i] : "*", "(gui)", "-", "msg");
+	}
+#endif
+	return n;
+}
+
+/* start one child per GUI recipient; returns how many were started */
+static size_t gui_start(struct guijob **jobs, const char *body, size_t blen)
+{
+	size_t n = 0, cap = 0;
+	struct buf plain = { 0 };
+
+	*jobs = NULL;
+	fflush(NULL);
+	sanitize_for_gui(&plain, body, blen);
+#ifdef GUI_NOTIFY_OK
+	if (opt.gui == GUI_NOTIFY) {
+		struct buf xml = { 0 };
+		struct guiuser *u;
+		char summary[192], host[HOST_NAME_MAX + 1] = "";
+		size_t nu;
+
+		gethostname(host, sizeof host - 1);
+		snprintf(summary, sizeof summary, "Broadcast message from %s@%s", sender_name(), host);
+		xml_escape(&xml, plain.p ? plain.p : "", plain.len);	/* the body of a notification may carry markup */
+		nu = collect_gui(&u);
+		for (size_t i = 0; i < nu; i++) {
+			pid_t pid = fork();
+			if (pid == 0)
+				_exit(gui_notify_child(&u[i], summary, xml.p ? xml.p : ""));
+			if (pid > 0)
+				job_add(jobs, &n, &cap, pid, u[i].name);
+		}
+		free(u);
+		free(xml.p);
+	}
+#endif
+#ifdef __CYGWIN__
+	if (opt.gui == GUI_MSG) {
+		size_t nt = opt.users.n ? opt.users.n : 1;
+		for (size_t i = 0; i < nt; i++) {
+			const char *who = opt.users.n ? opt.users.v[i] : "*";
+			pid_t pid = fork();
+			if (pid == 0)
+				gui_msg_exec(who, plain.p ? plain.p : "");
+			if (pid > 0)
+				job_add(jobs, &n, &cap, pid, who);
+		}
+	}
+#endif
+	free(plain.p);
+	return n;
+}
+
+/* wait for the GUI children and say how each went; GUI delivery is best effort and does not change the exit status */
+static size_t gui_reap(struct guijob *jobs, size_t n)
+{
+	size_t ok = 0, nopriv = 0, other = 0;
+	for (size_t i = 0; i < n; i++) {
+		int status, err;
+		while (waitpid(jobs[i].pid, &status, 0) < 0 && errno == EINTR)
+			;
+		err = WIFEXITED(status) ? WEXITSTATUS(status) : EIO;
+		if (opt.gui == GUI_MSG && err == 127)
+			err = ENOENT;
+		if (err == 0) {
+			ok++;
+			if (opt.verbose)
+				printf(PROGRAM ": gui %s: delivered\n", jobs[i].label);
+		} else if (err == EPERM) {
+			nopriv++;
+		} else if (err == ENODEV || err == ENOENT || err == ECONNREFUSED) {
+			if (opt.verbose)
+				printf(PROGRAM ": gui %s: %s\n", jobs[i].label,
+				       err == ENODEV ? "no notification service on the session bus" :
+				       opt.gui == GUI_MSG ? "msg.exe not found (Windows Home has none)" : "no session bus");
+		} else {
+			other++;
+			if (!opt.quiet)
+				warnx_("gui %s: %s", jobs[i].label, err == ETIMEDOUT ? "timed out" : strerror(err));
+		}
+	}
+	if (nopriv && !opt.quiet)
+		warnx_("gui: %zu user(s) not reached: a notification for another user needs root", nopriv);
+	if (opt.verbose)
+		printf(PROGRAM ": gui: %zu delivered, %zu not reached, %zu failed\n", ok, nopriv, other);
+	return ok;
+}
+
 /* ---------- command line ---------- */
 
 static void usage(FILE *to)
@@ -654,6 +1202,9 @@ static void usage(FILE *to)
 "  -n, --nobanner              leave out the 'Broadcast message' banner (" ROOT_TEXT " only)\n"
 "  -B, --no-bell               do not ring the bell\n"
 "  -t, --timeout=SECONDS       give up on a blocked terminal after SECONDS (default %d)\n"
+"  -G, --gui[=MODE]            also show it on the desktop of every chosen user: notify (a desktop\n"
+"                                notification over D-Bus; X11 and Wayland; root for other users),\n"
+"                                msg (Windows msg.exe, Cygwin), or auto (notify on Linux, msg on Cygwin)\n"
 "What is shown:\n"
 "  -l, --list                  list the terminals that would get the message; send nothing\n"
 "  -v, --verbose               say what happened on each terminal (with -l: a header line)\n"
@@ -694,6 +1245,31 @@ static void parse_sources(const char *s)
 	opt.sources = mask;
 }
 
+static void parse_gui(const char *mode)
+{
+	if (!mode || !*mode || !strcmp(mode, "auto")) {
+#ifdef __CYGWIN__
+		opt.gui = GUI_MSG;
+#else
+		opt.gui = GUI_NOTIFY;
+#endif
+	} else if (!strcmp(mode, "notify")) {
+		opt.gui = GUI_NOTIFY;
+	} else if (!strcmp(mode, "msg")) {
+		opt.gui = GUI_MSG;
+	} else {
+		die(E_ERR, "unknown --gui mode '%s' (notify, msg, auto)", mode);
+	}
+#ifndef GUI_NOTIFY_OK
+	if (opt.gui == GUI_NOTIFY)
+		die(E_ERR, "--gui=notify is not available on this system");
+#endif
+#ifndef __CYGWIN__
+	if (opt.gui == GUI_MSG)
+		die(E_ERR, "--gui=msg needs Cygwin (Windows msg.exe)");
+#endif
+}
+
 static void add_groups(const char *csv)
 {
 	struct strlist l = { 0 };
@@ -729,6 +1305,7 @@ int main(int argc, char **argv)
 		{ "nobanner", no_argument, 0, 'n' },
 		{ "no-bell", no_argument, 0, 'B' },
 		{ "timeout", required_argument, 0, 't' },
+		{ "gui", optional_argument, 0, 'G' },
 		{ "list", no_argument, 0, 'l' },
 		{ "verbose", no_argument, 0, 'v' },
 		{ "quiet", no_argument, 0, 'q' },
@@ -745,7 +1322,7 @@ int main(int argc, char **argv)
 			die(E_ERR, "cannot drop group privileges: %s", strerror(errno));
 	}
 
-	while ((c = getopt_long(argc, argv, "+u:x:g:T:smS:f:nBt:lvqhV", longopts, NULL)) != -1) {
+	while ((c = getopt_long(argc, argv, "+u:x:g:T:smS:f:nBt:G::lvqhV", longopts, NULL)) != -1) {
 		switch (c) {
 		case 'u': list_add(&opt.users, optarg); break;
 		case 'x': list_add(&opt.xusers, optarg); break;
@@ -765,6 +1342,7 @@ int main(int argc, char **argv)
 			opt.timeout = (int)v;
 			break;
 		}
+		case 'G': parse_gui(optarg); break;
 		case 'l': opt.list = 1; break;
 		case 'v': opt.verbose = 1; break;
 		case 'q': opt.quiet = 1; break;
@@ -806,7 +1384,8 @@ int main(int argc, char **argv)
 			printf("%-16s %-10s %-8s %s\n", target[i]->user, target[i]->path + 5,
 			       target[i]->session[0] ? target[i]->session : "-", src_names(target[i]->src, s, sizeof s));
 		}
-		return ntarget ? 0 : E_NONE;
+		size_t ngui = opt.gui ? gui_list() : 0;
+		return ntarget || ngui ? 0 : E_NONE;
 	}
 
 	/* the message */
@@ -841,9 +1420,13 @@ int main(int argc, char **argv)
 	buf_add_safe(&msg, body.p, body.len, 1);
 	buf_puts(&msg, "\r\n");
 
-	if (ntarget == 0) {
+	/* the desktop channel first: its children run alongside the terminal writes */
+	struct guijob *gjobs = NULL;
+	size_t ngj = opt.gui ? gui_start(&gjobs, body.p, body.len) : 0;
+
+	if (ntarget == 0 && ngj == 0) {
 		if (!opt.quiet)
-			warnx_("no terminals to write to");
+			warnx_(opt.gui ? "no terminals or desktops to write to" : "no terminals to write to");
 		return E_NONE;
 	}
 
@@ -884,7 +1467,13 @@ int main(int argc, char **argv)
 				       err == ETIMEDOUT ? "timed out" : strerror(err));
 		}
 	}
-	if (opt.verbose)
+	if (opt.verbose && ntarget)
 		printf(PROGRAM ": %zu delivered, %zu not writable, %zu failed\n", ok, denied, failed);
+	size_t gok = gui_reap(gjobs, ngj);
+	if (ntarget == 0 && gok == 0) {		/* only the desktop channel was asked for, and it reached nobody */
+		if (!opt.quiet)
+			warnx_("nothing was delivered");
+		return E_NONE;
+	}
 	return failed ? E_SOME : 0;
 }

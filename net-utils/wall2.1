@@ -85,10 +85,37 @@ Do not ring the bell (\fBwall\fR does; so does \fBwall2\fR unless told not to).
 .TP
 \fB\-t\fR, \fB\-\-timeout\fR=\fISECONDS\fR
 Give up on a terminal that has not taken the message after this long (default 300; 0 tries once).
+.SS The desktop channel
+.TP
+\fB\-G\fR, \fB\-\-gui\fR[=\fIMODE\fR]
+Also show the message on the desktop of each chosen user (\fB\-u\fR, \fB\-x\fR and \fB\-g\fR apply), in addition to their
+terminals.  \fIMODE\fR is \fBnotify\fR, \fBmsg\fR or \fBauto\fR (the default: \fBnotify\fR on Linux, \fBmsg\fR on Cygwin).
+The short form takes its argument without a space or equals sign: \fB\-Gnotify\fR.
+.RS
+.TP
+.B notify
+A desktop notification, sent to the user's session bus (\fI/run/user/UID/bus\fR, or your own
+\fBDBUS_SESSION_BUS_ADDRESS\fR) with \fBorg.freedesktop.Notifications.Notify\fR.  Every X11 and Wayland desktop
+that shows notifications implements it.  The notification is urgent and does not expire.  \fBwall2\fR speaks the
+D-Bus protocol itself, so it needs no library.  A user with a session bus but no notification service (a
+server with no desktop) is passed over quietly; \fB\-v\fR says so.  The message is shown as plain text:
+markup is escaped and control characters are made visible.  Reaching \fIanother\fR user's bus takes
+root, because the bus checks the uid: \fBwall2\fR then switches to that user in a child process.  Without
+root only your own desktop is reached, and one warning says how many users were not.
+.TP
+.B msg
+Windows \fBmsg.exe\fR, run as \fBmsg * /TIME:\fIN\fB\fR (or \fBmsg USER ...\fR for each \fB\-u\fR name), which
+pops a box on the Windows sessions.  Only Cygwin; Windows Home has no \fBmsg.exe\fR.  Other users need an
+administrator.  The \fB\-x\fR and \fB\-g\fR filters are not applied.
+.RE
+.IP
+The desktop channel is best effort: a failure there is reported but does not change the exit status, unless it
+is all there was to do (no terminal matched and nothing was shown), when the status is 2.
 .SS What is shown
 .TP
 \fB\-l\fR, \fB\-\-list\fR
 List the terminals that would get the message (user, terminal, logind session, source) and send nothing.
+With \fB\-\-gui\fR the desktops that would be notified are listed too, as \fB(gui)\fR.
 .TP
 \fB\-v\fR, \fB\-\-verbose\fR
 Say what happened on each terminal, and a total.  With \fB\-\-list\fR, print a header line.
@@ -104,7 +131,8 @@ Show the version and exit.
 .SH EXIT STATUS
 .TP
 .B 0
-The message reached every terminal chosen (terminals with \fBmesg n\fR are not counted as failures).
+The message reached every terminal chosen (terminals with \fBmesg n\fR are not counted as failures, and
+desktop delivery does not count either way).
 .TP
 .B 1
 An error: a bad option, no message, an unreadable file.
@@ -137,6 +165,7 @@ wall2 "Back in five minutes"
 echo "Server reboots at noon" | wall2 \-u chris,guest
 wall2 \-l \-v                    # who would get it
 wall2 \-S all \-s \-f motd.txt     # every terminal but this one
+wall2 \-G "Lunch is here"       # terminals and desktop notifications
 .fi
 .SH SEE ALSO
 .BR wall (1),
