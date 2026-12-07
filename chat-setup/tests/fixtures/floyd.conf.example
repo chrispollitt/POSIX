@@ -10,7 +10,7 @@
 # NO PASSWORDS HERE.  Floyd's NickServ password goes in /etc/tvchat/floyd.env
 # (chmod 600) as
 #   TVCHAT_PASS_CPBEE=...
-# or in the service user's ~/.netrc:  machine cpbee  login floyd-bot  password ...
+# or in the service user's ~/.mu-tickets, as an irc ticket for floyd-bot on cpbee (URL form, percent-encoded)
 # configure-floyd.sh registers the nick and writes that file.
 
 [account:cpbee]

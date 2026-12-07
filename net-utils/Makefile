@@ -20,7 +20,7 @@ PREFIX      ?= /usr/local
 DESTDIR     ?=
 TRAFFIC_DIR ?= /opt/trafficgraph
 
-TOOLS     := monthly-digest auth auth-askpass auth-canary auth-ftp auth-telnet get_mfa_code.py git-credential-auth identity lan-port mfa-seed net-login qr-show traceroute-plus.sh
+TOOLS     := monthly-digest auth auth-askpass auth-canary auth-ftp auth-telnet get_mfa_code.py git-credential-auth identity lan-port mfa-seed net-login netrc-retire qr-show traceroute-plus.sh
 # net-login does ssh/sudo/telnet/ftp logins by the name it is called by; these symlinks to it are installed beside it, in $(PREFIX)/bin
 # (/usr/local/bin), never in ~/bin: a copy there would shadow them.  ssh-wwl is "ssh-mfa" to the webhost (built-in shortcut).
 # Add more (sudo-cpbee, ...) with:  make install MFA_LINKS="ssh-mfa sudo-mfa telnet-netrc ssh-wwl sudo-cpbee"
@@ -82,10 +82,11 @@ uninstall-cpbee:
 
 check:
 	@for f in auth-askpass auth-canary auth-ftp auth-telnet git-credential-auth lan-port mfa-seed traceroute-plus.sh test/test_lan_port.sh test/test_net_login.sh $(CPR)/bin/setup-router.sh $(CPR)/bin/upnp-sync-cmrouter; do bash -n $$f || exit 1; done
-	@python3 -c "import ast,sys; [ast.parse(open(f).read(), f) for f in sys.argv[1:]]" $(CPR)/traffic/router.py monthly-digest auth identity get_mfa_code.py qr-show
+	@python3 -c "import ast,sys; [ast.parse(open(f).read(), f) for f in sys.argv[1:]]" $(CPR)/traffic/router.py monthly-digest auth identity get_mfa_code.py netrc-retire qr-show
 	@bash test/test_lan_port.sh | tail -1
 	@bash test/test_net_login.sh | tail -3
 	@python3 test/test_qr.py </dev/null 2>&1 | tail -3
+	@python3 -W ignore test/test_netrc_retire.py 2>&1 | tail -3
 	@bash test/test_wall2.sh | tail -3
 
 diff:

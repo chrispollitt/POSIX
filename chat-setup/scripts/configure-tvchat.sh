@@ -20,8 +20,11 @@
 #      account joins [chat] autoconnect;
 #   4. the SASL password: looked up the way tvchat will (the installed
 #      tvchat-backend's own lookup: $TVCHAT_PASS_<ACCOUNT>, ~/.mu-tickets,
-#      ~/.netrc - each only for NICK) and kept if found; else asked for (or
-#      $CHAT_SETUP_PASS) and added to ~/.netrc, mode 600;
+#      ~/.netrc, the last fallback - each only for NICK) and kept if found; else asked for (or
+#      $CHAT_SETUP_PASS) and filed in ~/.mu-tickets as an irc:// line for NICK on HOST
+#      (percent-encoded, so any password will do; mode 600, the old file kept
+#      in BAK/, after any `auth render` block; $TVMAIL_MU_TICKETS names
+#      another file);
 #   5. logs in with SASL PLAIN once with that password (a throwaway nick,
 #      quits before registering) to show the account and password work.
 #
@@ -120,32 +123,11 @@ PY=$(find_python) || die "python3 (3.6 or later, with ssl) is needed"
 CONF_DIR=$(dirname -- "$CONF")
 CAFILE="$CONF_DIR/$ACCOUNT-ca.pem"
 PASS_VAR="TVCHAT_PASS_$(printf '%s' "$ACCOUNT" | tr -c 'A-Za-z0-9' '_' | tr 'a-z' 'A-Z')"
-NETRC="$HOME/.netrc"
+TICKETS="${TVMAIL_MU_TICKETS:-$HOME/.mu-tickets}"
 
 step "tvchat -> $NICK@$HOST:$PORT as [account:$ACCOUNT]"
 mkdir -p "$CONF_DIR"
 chmod 700 "$CONF_DIR" 2>/dev/null || true
-
-# a ~/.netrc that cannot take the password stops us before anything changes:
-# 0 = has machine HOST for NICK, 1 = has not, 2 = for another login / unreadable
-netrc_has=1
-if [ "$SASL" = 1 ] && [ -z "${!PASS_VAR:-}" ] && [ -f "$NETRC" ]; then
-  netrc_has=0
-  err=$("$PY" - "$NETRC" "$HOST" "$NICK" <<'PYEOF' 2>&1
-import netrc, sys
-try:
-    a = netrc.netrc(sys.argv[1]).authenticators(sys.argv[2])
-except (OSError, netrc.NetrcParseError) as e:
-    print(e)
-    sys.exit(2)
-if a and a[0] != sys.argv[3]:
-    print("it has machine %s for login %s, not %s" % (sys.argv[2], a[0], sys.argv[3]))
-    sys.exit(2)
-sys.exit(0 if a and a[2] else 1)
-PYEOF
-  ) || netrc_has=$?
-  [ "$netrc_has" != 2 ] || die "~/.netrc: $err - fix it by hand (one machine $HOST line), or set \$$PASS_VAR"
-fi
 
 # 1. the CA ------------------------------------------------------------------
 t=$(mktemp)
@@ -203,7 +185,7 @@ nick     = $NICK
 realname = $REALNAME"
 if [ "$SASL" = 1 ]; then
   section="$section
-# SASL account; the password is in ~/.netrc (machine $HOST) or \$$PASS_VAR
+# SASL account; the password is in ~/.mu-tickets (an irc:// line for $NICK on $HOST) or \$$PASS_VAR
 sasl     = $NICK"
 fi
 section="$section
@@ -220,7 +202,7 @@ try:
     what = "added to"
 except FileNotFoundError:
     lines = ["# tvchat configuration (read by tvchat-backend).\n",
-             "# NO PASSWORDS HERE: ~/.netrc or $TVCHAT_PASS_<ACCOUNT>.\n", "\n"]
+             "# NO PASSWORDS HERE: ~/.mu-tickets or $TVCHAT_PASS_<ACCOUNT>.\n", "\n"]
     what = "created"
 if lines and not lines[-1].endswith("\n"):
     lines[-1] += "\n"
@@ -300,14 +282,15 @@ log "tvchat.conf : [account:$ACCOUNT] $result $CONF"
 # find_password_where() ($TVCHAT_BACKEND names another), so the check in 5.
 # sends what tvchat will send.  An older backend without it (before bug #46:
 # ~/.mu-tickets could hand over another user's password) gets a warning and
-# the same order done here: $TVCHAT_PASS_<ACCOUNT>, then ~/.netrc for NICK.
+# the same order done here: $TVCHAT_PASS_<ACCOUNT>, then ~/.mu-tickets for NICK.
 # ($TVCHAT_BACKEND= empty: none, as in the tests)
 BACKEND="${TVCHAT_BACKEND-$(command -v tvchat-backend 2>/dev/null || true)}"
 export LOOKUP_PY='
-def lookup(account, host, nick, backend, pass_var, netrc_path):
+def lookup(account, host, nick, backend, pass_var, tickets_path):
     """(password, where) or (None, None); "(old)" after where = the backend
     has no find_password_where()"""
-    import netrc, os
+    import os, re
+    from urllib.parse import unquote
     old = ""
     if backend and os.path.exists(backend):
         import importlib.machinery, importlib.util
@@ -321,15 +304,18 @@ def lookup(account, host, nick, backend, pass_var, netrc_path):
     if os.environ.get(pass_var):
         return os.environ[pass_var], "$" + pass_var + old
     try:
-        a = netrc.netrc(netrc_path).authenticators(host)
-    except (OSError, netrc.NetrcParseError):
-        a = None
-    if a and a[2] and a[0] == nick:
-        return a[2], "~/.netrc" + old
+        with open(tickets_path, encoding="utf-8", errors="replace") as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        lines = []
+    for ln in lines:      # scheme://LOGIN:PASSWORD@HOST - only the entry for this very login counts  # allowlist secret: a pattern
+        m = re.match(r"^(\*|irc)://([^:@/]*):([^@/]*)@([^:/]+)(?::\d+)?/?$", ln.strip())
+        if m and unquote(m.group(2)) == nick and m.group(4).lower() == host.lower() and m.group(3):
+            return unquote(m.group(3)), "~/.mu-tickets" + old
     return None, None
 '
 find_where() {   # -> where tvchat's lookup finds the password; 1 if nowhere
-  PASS_VAR="$PASS_VAR" "$PY" - "$ACCOUNT" "$HOST" "$NICK" "$BACKEND" "$NETRC" <<'PYEOF'
+  PASS_VAR="$PASS_VAR" "$PY" - "$ACCOUNT" "$HOST" "$NICK" "$BACKEND" "$TICKETS" <<'PYEOF'
 import os, sys
 exec(os.environ["LOOKUP_PY"])
 pw, where = lookup(sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], os.environ["PASS_VAR"], sys.argv[5])
@@ -340,7 +326,7 @@ PYEOF
 }
 have_pass=""; where=""
 if [ "$SASL" = 1 ]; then
-  [ -n "$BACKEND" ] || warn "no tvchat-backend on PATH: looking in \$$PASS_VAR and ~/.netrc only"
+  [ -n "$BACKEND" ] || warn "no tvchat-backend on PATH: looking in \$$PASS_VAR and ~/.mu-tickets only"
   if where=$(find_where); then
     case "$where" in *"(old)") warn "the installed tvchat-backend predates bug #46's fix: tvchat may send another password (from ~/.mu-tickets) - update it" ;; esac
     log "password    : tvchat will use the one in ${where%% (*}"
@@ -352,25 +338,22 @@ if [ "$SASL" = 1 ]; then
       [ "$pw" = "$(readsecret "again")" ] || die "the passwords differ"
     fi
     [ -n "$pw" ] || die "an empty password"
-    case "$pw" in *[[:space:]]*|*'"'*) die "~/.netrc cannot hold a password with spaces or quotes - use \$$PASS_VAR" ;; esac
-    [ -f "$NETRC" ] && backup "$NETRC"
-    touch "$NETRC" && chmod 600 "$NETRC"
-    [ -s "$NETRC" ] && [ -n "$(tail -c 1 "$NETRC")" ] && echo >> "$NETRC"
-    printf 'machine %s login %s password %s\n' "$HOST" "$NICK" "$pw" >> "$NETRC"
+    case "$pw" in *$'\n'*) die "a password cannot hold a newline" ;; esac  # allowlist secret: prose
+    printf '%s' "$pw" | add_ticket "$TICKETS" "$NICK" "$HOST" irc || die "could not write $TICKETS"
     unset pw
-    log "password    : added to ~/.netrc (machine $HOST, mode 600)"
-    where=$(find_where) || die "tvchat's lookup does not find the password just added to ~/.netrc"
+    log "password    : filed in ~/.mu-tickets (irc://$NICK@$HOST, mode 600)"
+    where=$(find_where) || die "tvchat's lookup does not find the password just added to ~/.mu-tickets"
     where=${where%% (*}; have_pass=1
   fi
 fi
 
 # 5. a SASL login ------------------------------------------------------------
 if [ "$CHECK" = 1 ] && [ -n "$have_pass" ]; then
-  out=$(PASS_VAR="$PASS_VAR" "$PY" - "$HOST" "$PORT" "$CAFILE" "$NICK" "$NETRC" "$ACCOUNT" "$BACKEND" <<'PYEOF' 2>&1
+  out=$(PASS_VAR="$PASS_VAR" "$PY" - "$HOST" "$PORT" "$CAFILE" "$NICK" "$TICKETS" "$ACCOUNT" "$BACKEND" <<'PYEOF' 2>&1
 import base64, os, random, socket, ssl, sys
-host, port, cafile, nick, netrc_path = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5]
+host, port, cafile, nick, tickets_path = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5]
 exec(os.environ["LOOKUP_PY"])
-pw = lookup(sys.argv[6], host, nick, sys.argv[7], os.environ["PASS_VAR"], netrc_path)[0]
+pw = lookup(sys.argv[6], host, nick, sys.argv[7], os.environ["PASS_VAR"], tickets_path)[0]
 ctx = ssl.create_default_context(cafile=cafile)
 s = ctx.wrap_socket(socket.create_connection((host, port), 10), server_hostname=host)
 s.settimeout(15)

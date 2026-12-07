@@ -243,10 +243,11 @@ PYEOF
 fi
 
 host=$(hostname -s 2>/dev/null || hostname)
+imaps_ticket="imaps://USER:PASSWORD@$host"   # allowlist secret: the format, no secret
 cat <<EOF
 
 For each mailbox, tvchat.conf (the login is the bare user name; the password
-goes in ~/.netrc as  machine $host login USER password ...  or in
+goes in ~/.mu-tickets as  $imaps_ticket  (percent-encoded) or in
 \$TVCHAT_PASS_<ACCOUNT>):
 
   [account:delta]

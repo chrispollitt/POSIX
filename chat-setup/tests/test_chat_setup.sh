@@ -5,7 +5,7 @@
 # Only the parts that need no root, no network and no Linux: the ircd.yaml
 # made from a default.yaml, the systemd unit, the download pin, the firewall
 # plan, the option checks, ergo-register.py against a fake NickServ, and
-# configure-tvchat.sh's edits of a tvchat.conf and ~/.netrc (offline), and
+# configure-tvchat.sh's edits of a tvchat.conf and ~/.mu-tickets (offline), and
 # talkd.py's own suite (test_talkd.py: fake terminals, a fake talk client).
 # Installing Ergo for real is left to a run on the box itself.
 #
@@ -201,7 +201,7 @@ cp "$TC" "$SANDBOX/before.conf"
 # owner only: 600 (Cygwin may show 700 - it maps chmod onto Windows ACLs)
 private() { case "$(stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1")" in [67]00) return 0 ;; esac; return 1; }
 # TVCHAT_BACKEND= : no tvchat-backend, whatever is installed here
-tv() { env -u TVCHAT_PASS_CPBEE -u TVCHAT_CONF TVCHAT_BACKEND="${TVB-}" HOME="$H" "$V" --ca "$SANDBOX/ca.pem" --no-check "$@"; }
+tv() { env -u TVCHAT_PASS_CPBEE -u TVCHAT_CONF -u TVMAIL_MU_TICKETS TVCHAT_BACKEND="${TVB-}" HOME="$H" "$V" --ca "$SANDBOX/ca.pem" --no-check "$@"; }
 CHAT_SETUP_PASS=pw1 tv --nick chris-pollitt --autoconnect > "$OUT" 2>&1
 check "first run: exit 0" '[ $? = 0 ] && has "$OUT" "[account:cpbee] added to"'
 check "  the CA copied" 'cmp -s "$SANDBOX/ca.pem" "$H/.config/tvchat/cpbee-ca.pem"'
@@ -221,17 +221,24 @@ old = [l for l in open(sys.argv[1]) if not l.startswith(\"autoconnect\")]
 new = [l for l in open(sys.argv[2]) if not l.startswith(\"autoconnect\")]
 assert new[:len(old)] == old and new[len(old):len(old) + 2] == [\"\n\", \"[account:cpbee]\n\"], new
 " "$SANDBOX/before.conf" "$TC"'
-check "  password in ~/.netrc, owner only" 'grep -qx "machine cpbee login chris-pollitt password pw1" "$H/.netrc" && private "$H/.netrc"'
+check "  password filed in ~/.mu-tickets as an irc:// line, owner only" 'grep -qx "irc://chris-pollitt:pw1@cpbee" "$H/.mu-tickets" && private "$H/.mu-tickets"'  # allowlist secret: a test value
+check "  and nothing written to ~/.netrc" '[ ! -e "$H/.netrc" ]'
 check "  backed up" 'ls "$TC".bak.* >/dev/null 2>&1'
 nbak=$(ls "$TC".bak.* | wc -l)
 tv --nick chris-pollitt --autoconnect > "$OUT" 2>&1
 check "second run: unchanged, no new backup" '[ $? = 0 ] && has "$OUT" "unchanged in" && [ "$(ls "$TC".bak.* | wc -l)" = "$nbak" ]'
-check "  one section, one netrc line, autoconnect once" '[ "$(grep -c "^\[account:cpbee\]" "$TC")" = 1 ] && [ "$(grep -c "machine cpbee" "$H/.netrc")" = 1 ] && grep -qx "autoconnect = libera, cpbee" "$TC"'
+check "  one section, one ticket line, autoconnect once" '[ "$(grep -c "^\[account:cpbee\]" "$TC")" = 1 ] && [ "$(grep -c "^irc://" "$H/.mu-tickets")" = 1 ] && grep -qx "autoconnect = libera, cpbee" "$TC"'
 tv --nick chris-pollitt --channels '#a,#b' > "$OUT" 2>&1
 check "a changed option replaces the section" '[ $? = 0 ] && has "$OUT" "replaced in" && grep -qx "channels = #a,#b" "$TC" && [ "$(grep -c "^\[account:cpbee\]" "$TC")" = 1 ]'
-tv --nick someoneelse > "$OUT" 2>&1
-check "~/.netrc for another login: refused" '[ $? != 0 ] && has "$OUT" "for login chris-pollitt, not someoneelse"'
-check "  before tvchat.conf is touched" 'grep -qx "nick     = chris-pollitt" "$TC"'
+CHAT_SETUP_PASS=pw9 tv --nick someoneelse > "$OUT" 2>&1
+check "a ticket for another login on that host is not used: asked, and another line filed" '[ $? = 0 ] && has "$OUT" "filed in ~/.mu-tickets" && grep -qx "irc://someoneelse:pw9@cpbee" "$H/.mu-tickets"'  # allowlist secret: a test value
+check "  the first login's ticket is untouched" 'grep -qx "irc://chris-pollitt:pw1@cpbee" "$H/.mu-tickets" && [ "$(grep -c "^irc://" "$H/.mu-tickets")" = 2 ]'  # allowlist secret: a test value
+check "  one backup of the tickets file in BAK/, owner only" '[ "$(ls "$H"/BAK/mu-tickets.* | wc -l)" = 1 ] && private "$(ls "$H"/BAK/mu-tickets.*)"'
+# a password with spaces, quotes, @ and : (~/.netrc could not hold it): percent-encoded, and found again
+CHAT_SETUP_PASS='p w"q@r:s' tv --nick spacey --account sp --host sp.lan > "$OUT" 2>&1
+check "a password with spaces, quotes, @ and :" '[ $? = 0 ] && grep -qx "irc://spacey:p%20w%22q%40r%3As@sp.lan" "$H/.mu-tickets"'  # allowlist secret: a test value
+CHAT_SETUP_PASS=other tv --nick spacey --account sp --host sp.lan > "$OUT" 2>&1
+check "  second run: found, not asked or replaced" '[ $? = 0 ] && has "$OUT" "tvchat will use the one in" && [ "$(grep -c "^irc://spacey:" "$H/.mu-tickets")" = 1 ] && ! grep -q other "$H/.mu-tickets"'
 tv --nick x --no-sasl --account lan2 --host other.lan > "$OUT" 2>&1
 check "--no-sasl: no sasl line" '[ $? = 0 ] && "$PY" -c "
 import configparser, sys
@@ -256,7 +263,7 @@ printf 'def find_password(*a):
 TVB="$SANDBOX/new-backend" tv --nick n1 > "$OUT" 2>&1
 check "the backend's lookup is the one asked" '[ $? = 0 ] && has "$OUT" "tvchat will use the one in ~/.mu-tickets" && ! has "$OUT" "WARN"'
 TVB="$SANDBOX/old-backend" tv --nick n1 > "$OUT" 2>&1
-check "an old backend: a warning, ~/.netrc used" '[ $? = 0 ] && has "$OUT" "predates bug #46" && has "$OUT" "tvchat will use the one in ~/.netrc"'
+check "an old backend: a warning, ~/.mu-tickets used" '[ $? = 0 ] && has "$OUT" "predates bug #46" && has "$OUT" "tvchat will use the one in ~/.mu-tickets"'
 TVB="$SANDBOX/new-backend" CHAT_SETUP_PASS=pw2 tv --nick n2 --host n2.lan > "$OUT" 2>&1
 check "  the backend does not find a password just added: an error" '[ $? != 0 ] && has "$OUT" "does not find the password just added"'
 # the old ~/.config/tvmail/tvchat.conf (chat was part of tvmail): copied, then edited
@@ -353,7 +360,7 @@ check "a failure says where it stopped" '[ $? != 0 ] && has "$OUT" "ERROR: confi
 t "configure-tvchat-delta.sh"
 VD="$C/scripts/configure-tvchat-delta.sh"
 HD="$SANDBOX/homed"; mkdir -p "$HD"
-td() { env -u TVCHAT_CONF TVCHAT_BACKEND="" HOME="$HD" "$VD" --no-check --no-install "$@"; }
+td() { env -u TVCHAT_CONF -u TVMAIL_MU_TICKETS TVCHAT_BACKEND="" HOME="$HD" "$VD" --no-check --no-install "$@"; }
 td > "$OUT" 2>&1
 check "no --addr: exit 1" '[ $? = 1 ] && has "$OUT" "--addr is required"'
 td --addr nodomain@host > "$OUT" 2>&1
@@ -370,9 +377,9 @@ a = c[\"account:delta\"]
 assert (a[\"protocol\"], a[\"addr\"], a[\"imap_user\"], a[\"imap_server\"], a[\"smtp_port\"], a[\"verify\"], a[\"name\"]) == (\"deltachat\", \"delta@cpbee.cmnet\", \"delta\", \"cpbee\", \"587\", \"false\", \"Me\"), dict(a)
 assert c[\"chat\"][\"autoconnect\"] == \"delta\"
 " "$DC"'
-check "  the password went to ~/.netrc, not the conf" 'grep -qx "machine cpbee login delta password pw1" "$HD/.netrc" && ! grep -q pw1 "$DC"'
+check "  the password went to ~/.mu-tickets as an imaps:// line, not the conf, not ~/.netrc" 'grep -qx "imaps://delta:pw1@cpbee" "$HD/.mu-tickets" && private "$HD/.mu-tickets" && ! grep -q pw1 "$DC" && [ ! -e "$HD/.netrc" ]'  # allowlist secret: a test value
 CHAT_SETUP_PASS=pw2 td --addr delta@cpbee.cmnet --host cpbee > "$OUT" 2>&1
-check "second run: the password is found, not asked" '[ $? = 0 ] && has "$OUT" "tvchat will use the one in ~/.netrc"'
+check "second run: the password is found, not asked" '[ $? = 0 ] && has "$OUT" "tvchat will use the one in ~/.mu-tickets" && [ "$(grep -c "^imaps://" "$HD/.mu-tickets")" = 1 ]'
 check "  the account is replaced, not doubled" '[ "$(grep -c "^\[account:delta\]" "$DC")" = 1 ]'
 
 # --------------------------------------------------------------------------
@@ -426,6 +433,30 @@ fl --admins 'a;b' --print-config > "$OUT" 2>&1
 check "--admins with odd characters is refused" '[ $? != 0 ] && has "$OUT" "--admins"'
 fl --nick 'bad nick' --print-config > "$OUT" 2>&1
 check "a bad --nick is refused" '[ $? != 0 ] && has "$OUT" "--nick"'
+
+# --------------------------------------------------------------------------
+t "add_ticket (mail-setup/lib/tickets.sh: what every script now files instead of a ~/.netrc line)"
+TK="$SANDBOX/tk"; mkdir -p "$TK"; MT="$TK/.mu-tickets"
+at() { ( . "$C/../mail-setup/lib/tickets.sh"; find_python() { echo "$PY"; }; add_ticket "$@" ); }
+printf '%s' 'p w"q@r:s%é' | at "$MT" 'a b' mailhost imaps smtp
+want_tk="imaps://a%20b:p%20w%22q%40r%3As%25%C3%A9@mailhost"  # allowlist secret: test values
+want_tk="$want_tk"$'
+'"smtp://a%20b:p%20w%22q%40r%3As%25%C3%A9@mailhost"  # allowlist secret: test values
+check "one line per scheme, login and secret percent-encoded" '[ "$(cat "$MT")" = "$want_tk" ]'
+check "  mode 600, no backup of a file that was not there" 'private "$MT" && [ ! -e "$TK/BAK" ]'
+# a vault block (auth render tickets) with a line of our own after it
+printf '%s\n' '# BEGIN auth (written by auth render; edit the vault, not this block)' 'https://u:vaultpw@cal' '# END auth' 'irc://n:old@ircs.lan' 'imaps://other:keep@mailhost' > "$TK/blk"  # allowlist secret: test values
+cp "$TK/blk" "$TK/.mu-tickets2"
+printf 'new' | at "$TK/.mu-tickets2" n ircs.lan irc
+check "a login's line is replaced, the others and the auth block kept; the new line is after the block" '[ "$(cat "$TK/.mu-tickets2")" = "$(sed 1,5\!d "$TK/blk" | grep -v "^irc://n:old"; echo irc://n:new@ircs.lan)" ]'  # allowlist secret: test values
+check "  the old file kept in BAK/" '[ "$(ls "$TK"/BAK/mu-tickets.* | wc -l)" = 1 ] && cmp -s "$TK/blk" "$TK"/BAK/mu-tickets.*'
+for i in 1 2 3 4 5; do printf 'p%s' "$i" | at "$TK/.mu-tickets2" n ircs.lan irc; done
+check "  only the 3 newest backups kept" '[ "$(ls "$TK"/BAK/mu-tickets.* | wc -l)" = 3 ]'
+printf 'x' | at "$TK/.mu-tickets2" n ircs.lan irc smtp
+check "  re-run: no duplicate lines" '[ "$(grep -c "^irc://n:" "$TK/.mu-tickets2")" = 1 ] && [ "$(grep -c "^smtp://n:" "$TK/.mu-tickets2")" = 1 ]'
+printf '' | at "$TK/.mu-tickets3" n h irc 2> "$OUT"
+check "an empty password is refused, nothing written" '[ $? != 0 ] && [ ! -e "$TK/.mu-tickets3" ]'
+check "no script writes a ~/.netrc line" '! grep -nE "machine %s login|>> *\"?\\\$NETRC" "$C"/scripts/*.sh "$C"/../mail-setup/scripts/*.sh'
 
 # --------------------------------------------------------------------------
 t "talkd"
