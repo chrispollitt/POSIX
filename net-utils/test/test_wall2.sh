@@ -127,10 +127,10 @@ if [ -s "$SANDBOX/pty.json" ]; then
   check "-S utmp alone does not look at processes: status 2" '[ "$(pj utmp_rc)" = 2 ]'
   case "$(uname -s)" in
   Linux)
-    if [ ! -e /var/run/utmp ] && [ ! -e /run/utmp ] && [ ! -d /run/systemd/system ]; then
-      check "no utmp and no systemd: auto also scans processes" '[[ "$(pj auto_list)" == *"${SLAVE#/dev/}"* ]]'
+    if [ ! -e /var/run/utmp ] && [ ! -e /run/utmp ]; then
+      check "no utmp file: auto also scans processes" '[[ "$(pj auto_list)" == *"${SLAVE#/dev/}"* ]]'
     else
-      printf '  skip  auto sources: this system has utmp or systemd, so auto does not scan processes\n'
+      printf '  skip  auto sources: this system has a utmp file, so auto does not scan processes\n'
     fi ;;
   *) check "Cygwin: auto includes processes" '[[ "$(pj auto_list)" == *"${SLAVE#/dev/}"* ]]' ;;
   esac

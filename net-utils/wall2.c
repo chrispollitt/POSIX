@@ -12,8 +12,8 @@
  *           scope), so a tmux server left behind by an old login is not hit.
  *           (logind's own session files say "private data, do not parse".)
  *   procs   every terminal that is the controlling tty of some process
- *           (also graphical terminals and tmux panes); off by default on
- *           Linux.  On Cygwin, which has no logind, it is the one that finds
+ *           (also graphical terminals and tmux panes); on by default where
+ *           there is no utmp file.  On Cygwin, which has no logind, it is the one that finds
  *           the sessions (the tty comes from /proc/PID/ctty), so "auto" there
  *           is utmp + procs.
  *
@@ -66,7 +66,7 @@ enum { SRC_UTMP = 1, SRC_LOGIND = 2, SRC_PROCS = 4, SRC_AUTO = 8 /* resolved aft
 #define AUTO_TEXT    "utmp,procs"
 #define ROOT_TEXT    "root (or an elevated shell)"
 #else
-#define AUTO_TEXT    "utmp,logind, and procs where there is neither a utmp file nor systemd"
+#define AUTO_TEXT    "utmp,logind, and procs where there is no utmp file"
 #define ROOT_TEXT    "root"
 #endif
 enum { E_ERR = 1, E_NONE = 2, E_SOME = 3 };	/* exit statuses (0 = all delivered) */
@@ -237,8 +237,9 @@ static int privileged(void)
 
 /*
  * What "auto" means.  Cygwin has no logind and a utmp that holds nothing live: utmp + procs.  On Linux it is
- * utmp + logind, plus procs where nothing else can list the logins: no utmp file and not booted by systemd
- * (WSL, a container, a minimal init), where `who` and `w` see nobody either.
+ * utmp + logind, plus procs where there is no utmp file (Debian 13, WSL, a container, a minimal init): there
+ * `who` and `w` see only what logind knows, which leaves out graphical terminals (GNOME Terminal runs its
+ * shells as user services, outside any login session) and, without systemd, everything.
  */
 static unsigned auto_sources(void)
 {
@@ -246,7 +247,7 @@ static unsigned auto_sources(void)
 	return SRC_UTMP | SRC_PROCS;
 #else
 	unsigned s = SRC_UTMP | SRC_LOGIND;
-	if (access("/var/run/utmp", F_OK) != 0 && access("/run/utmp", F_OK) != 0 && access("/run/systemd/system", F_OK) != 0)
+	if (access("/var/run/utmp", F_OK) != 0 && access("/run/utmp", F_OK) != 0)
 		s |= SRC_PROCS;
 	return s;
 #endif

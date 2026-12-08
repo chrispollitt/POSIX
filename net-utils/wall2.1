@@ -31,7 +31,8 @@ of the scope (the session leader), so a tmux server left behind by an earlier lo
 .TP
 .B procs
 Every terminal that is the controlling terminal of some process, which also covers terminals of a
-graphical desktop and tmux panes.  Not used unless asked for on Linux.  On Cygwin, which has no logind
+graphical desktop and tmux panes.  On Linux it is used by default only where there is no utmp file;
+elsewhere ask for it with \fB\-\-source\fR.  On Cygwin, which has no logind
 (and whose utmp holds no live sessions), this is the source that finds the logins; the terminal names
 (\fI/dev/ptyN\fR) are read from \fI/proc/PID/ctty\fR.
 .PP
@@ -70,7 +71,7 @@ them anyway, as with
 .TP
 \fB\-S\fR, \fB\-\-source\fR=\fILIST\fR
 Where to look for terminals: a comma separated list of \fButmp\fR, \fBlogind\fR and \fBprocs\fR, or
-\fBauto\fR (the default: \fButmp,logind\fR, plus \fBprocs\fR on a system with no utmp file that was not booted by systemd, such as WSL or a container; \fButmp,procs\fR on Cygwin) or \fBall\fR.  A terminal found by two sources is used once.
+\fBauto\fR (the default: \fButmp,logind\fR, plus \fBprocs\fR on a system with no utmp file (Debian 13, WSL, a container), so that graphical terminals and tmux panes are reached too; \fButmp,procs\fR on Cygwin) or \fBall\fR.  A terminal found by two sources is used once.
 .SS What is sent
 .TP
 \fB\-f\fR, \fB\-\-file\fR=\fIFILE\fR
@@ -182,5 +183,5 @@ token has the High mandatory level, as \fBid\fR shows) stands in for root where
 .B wall2
 asks for root; any other shell reaches the terminals of the user running it, and those of other users only
 when Windows lets it open them.
-A graphical terminal or tmux pane has no login session of its own and is reached only with
-\fB\-\-source=procs\fR (or \fBall\fR).
+A graphical terminal or tmux pane has no login session of its own: on a system that has a utmp file it is
+reached only with \fB\-\-source=procs\fR (or \fBall\fR); with no utmp file the default includes it.

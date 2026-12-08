@@ -145,8 +145,9 @@ yet. Safe to run again: an existing vault is left alone, so it also updates the 
 `wall` on Debian 13 finds nobody over ssh: there is no utmp, and it asks logind for each session's tty, which logind
 does not have for ssh logins. `wall2` finds the terminals itself (utmp if present, plus the login sessions from
 `/proc`; no libsystemd) and adds the usual GNU extras. C; Linux and Cygwin (on Cygwin, which has no logind, the
-terminals come from the processes' controlling ttys: `/dev/ptyN`; the same fallback applies in WSL and containers, which
-have neither a utmp file nor systemd, where `who` and `w` see nobody).
+terminals come from the processes' controlling ttys: `/dev/ptyN`; the same scan is used wherever there is no utmp file: it
+reaches graphical terminals such as GNOME Terminal, which logind does not list, and in WSL and containers, where
+`who` and `w` see nobody).
 
 ```bash
 make wall2 && sudo make install-wall2      # setgid tty, so users can write to each other's terminals; + man wall2
