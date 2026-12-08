@@ -437,6 +437,17 @@ if [[ "${1:-}" == "leases" ]]; then
   pool_from=$(sed -n 's/^dhcp-range=[0-9.]*\.\([0-9]*\),.*/\1/p' "$conf" | head -1)
   pool_to=$(sed -n 's/^dhcp-range=[0-9.]*\.[0-9]*,[0-9.]*\.\([0-9]*\),.*/\1/p' "$conf" | head -1)
   [[ -n $lanip && -n $pool_from && -n $pool_to ]] || { echo "cannot read the LAN address/pool from $conf"; exit 1; }
+  # Reservations made from another machine (Misc/Router-Cpbee: `cpbee-router reserve`) live in their own file, reservations.conf, which
+  # this mode never writes. dnsmasq refuses a MAC, address or name that is in two dhcp-host lines, and `dnsmasq --test` below only
+  # looks at leases.conf, so a clash would show up as a failed restart. Refuse it here, before anything is written.
+  res="$dm/reservations.conf"; declare -A other=()
+  if [[ -f $res ]]; then
+    while IFS= read -r rl; do
+      [[ $rl =~ ^[[:space:]]*dhcp-host=([0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}),(([A-Za-z0-9][A-Za-z0-9-]*),)?([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)[[:space:]]*$ ]] || continue
+      rmac=${BASH_REMATCH[1],,}; rname=${BASH_REMATCH[4]:-}; rip=${BASH_REMATCH[5]}
+      other["mac:$rmac"]=1; other["ip:$rip"]=1; [[ -z $rname ]] || other["name:${rname,,}"]=1
+    done < "$res"
+  fi
   declare -A seen=(); out=(); n=0
   while read -r name mac ip _; do
     n=$((n+1)); [[ -z ${name:-} || $name == \#* ]] && continue
@@ -451,6 +462,7 @@ if [[ "${1:-}" == "leases" ]]; then
     for k in "name:${name,,}" "mac:$mac" "ip:$ip"; do
       [[ -z ${seen[$k]:-} ]] || { echo "line $n ($name): duplicate ${k%%:*} (${k#*:}) also on line ${seen[$k]}"; exit 1; }
       seen[$k]=$n
+      [[ -z ${other[$k]:-} ]] || { echo "line $n ($name): ${k%%:*} (${k#*:}) is already reserved in $res (cpbee-router reserve); remove it there (cpbee-router --yes unreserve MAC) or drop this line"; exit 1; }
     done
     out+=("dhcp-host=$mac,$name,$ip")
   done < "$src"
