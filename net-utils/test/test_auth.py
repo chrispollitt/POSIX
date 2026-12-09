@@ -743,6 +743,33 @@ class T(unittest.TestCase):
         finally:
             os.remove(marker)
 
+    def test_status_and_lock_follow_the_agent_cache(self):
+        """a key with a passphrase: locked until something decrypts with it, unlocked while the agent holds it, locked after `lock`."""
+        gh = os.path.join(self.d, "gnupg-pw")
+        os.makedirs(gh, mode=0o700)
+        env = dict(self.env, GNUPGHOME=gh, AUTH_VAULT=os.path.join(self.d, "vault-pw.gpg"), AUTH_GPG_ARGS="")
+        loop = ["gpg", "--batch", "--quiet", "--pinentry-mode", "loopback", "--passphrase", "pw"]
+        try:
+            subprocess.run(loop + ["--quick-gen-key", "auth-vault", "default", "default", "never"], env=env,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+            subprocess.run(["gpg", "--batch", "--quiet", "--trust-model", "always", "-e", "-r", "auth-vault", "-o", env["AUTH_VAULT"]],
+                           input=b"[]", env=env, check=True)
+            self.assertEqual(self.run_auth("status", env=env)[:2], (4, "locked\n"))
+            subprocess.run(loop + ["-d", "-o", os.devnull, env["AUTH_VAULT"]], env=env,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)      # types the passphrase: now cached
+            self.assertEqual(self.run_auth("status", env=env)[:2], (0, "unlocked\n"))
+            self.assertEqual(self.run_auth("locked", env=env)[:2], (0, "unlocked\n"))             # the alias
+            self.assertEqual(self.run_auth("lock", env=env)[:2], (0, "locked\n"))
+            self.assertEqual(self.run_auth("status", env=env)[:2], (4, "locked\n"))
+        finally:
+            subprocess.run(["gpgconf", "--kill", "gpg-agent"], env=env, stderr=subprocess.DEVNULL)
+
+    def test_status_without_a_vault_is_exit_4(self):
+        env = dict(self.env, AUTH_VAULT=os.path.join(self.d, "nope.gpg"))
+        rc, out, err = self.run_auth("status", env=env)
+        self.assertEqual(rc, 4)
+        self.assertIn("no vault", err)
+
     def test_enroll_refuses_bad_input(self):
         self.fresh_service()
         self.assertEqual(self.run_auth("enroll", "c2", "--stdin", stdin=self.PUB + "\n")[0], 2)                  # no --allow
