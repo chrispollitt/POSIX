@@ -30,6 +30,7 @@ WHERE IT RUNS   On the server itself (hostname $AUTH_HOST, default cpbee) every 
 COMMANDS (answers on stdout, exit 1 when there is none)
   init                               create the key and an empty vault (asks for the passphrase) - on the server
   unlock                             ask for the passphrase now; the agent keeps it (use ssh -t from a client)
+  status                             print "unlocked" (exit 0) or "locked" (exit 4); never asks for the passphrase.  Also: locked
   lock                               forget the passphrase now (clears gpg-agent's cache; it also expires on its own)
   list [SCHEME@HOST]                 records, no secrets
   get ... --with-login               print LOGIN, a tab, then the secret (what the old foo() returned: user and password)
@@ -634,9 +635,11 @@ def main(argv=None, restricted=None):
             rc, out = ssh([x for x in raw_argv], data=data)
             sys.stdout.write(out.decode("utf-8", errors="replace"))
             return rc
-        if cmd in ("init", "unlock", "lock", "_export", "_save") and not is_server():
-            if cmd == "lock":
-                return ssh(["lock"])[0]
+        if cmd in ("init", "unlock", "lock", "status", "locked", "_export", "_save") and not is_server():
+            if cmd in ("lock", "status", "locked"):
+                rc, out = ssh([cmd])
+                sys.stdout.write(out.decode("utf-8", errors="replace"))
+                return rc
             if cmd == "unlock":
                 return ssh(["unlock"], tty=True)[0]
             if cmd == "init":
@@ -726,6 +729,14 @@ def main(argv=None, restricted=None):
             print("unlocked" if r.returncode == 0 else "not unlocked")
             return 0 if r.returncode == 0 else 4
 
+        if cmd in ("status", "locked"):
+            p = vault_path()
+            if not os.path.exists(p):
+                raise Err("no vault at %s (auth init)" % p, 4)
+            r = subprocess.run(gpg_cmd("--pinentry-mode", "error", "--decrypt", "--output", os.devnull, p),
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            print("unlocked" if r.returncode == 0 else "locked")
+            return 0 if r.returncode == 0 else 4
         if cmd == "lock":
             r = subprocess.run(["gpg-connect-agent", "reloadagent", "/bye"], stdout=subprocess.DEVNULL)
             print("locked" if r.returncode == 0 else "not locked")
