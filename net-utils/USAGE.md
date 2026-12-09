@@ -27,7 +27,7 @@ ssh -t cpbee auth unlock      # asks for the vault passphrase once; gpg-agent on
   "vault is locked" if the cache has run out. Unlock and run it again.
 - You do **not** need it for ordinary use. Mail, calendar, contacts and ftp read the already-rendered files,
   so they keep working while the vault is locked.
-- Reboot of cpbee, or `gpgconf --kill gpg-agent` there, locks it again.
+- `ssh cpbee auth lock` forgets the passphrase right away (it clears gpg-agent's cache, for every user of that agent). Reboot of cpbee, or `gpgconf --kill gpg-agent` there, locks it too.
 - Want it tighter (cpbee shared with others)? Lower the two numbers in `~/.gnupg/gpg-agent.conf` on cpbee.
 
 Lost the passphrase or the key? The vault cannot be read. The secret key is backed up off-site (done

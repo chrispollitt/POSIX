@@ -30,6 +30,7 @@ WHERE IT RUNS   On the server itself (hostname $AUTH_HOST, default cpbee) every 
 COMMANDS (answers on stdout, exit 1 when there is none)
   init                               create the key and an empty vault (asks for the passphrase) - on the server
   unlock                             ask for the passphrase now; the agent keeps it (use ssh -t from a client)
+  lock                               forget the passphrase now (clears gpg-agent's cache; it also expires on its own)
   list [SCHEME@HOST]                 records, no secrets
   get ... --with-login               print LOGIN, a tab, then the secret (what the old foo() returned: user and password)
   bar LABEL LOGIN [--stdin]          the old Foo_Bar bar call: store the secret under the old label (host or host:what),
@@ -633,7 +634,9 @@ def main(argv=None, restricted=None):
             rc, out = ssh([x for x in raw_argv], data=data)
             sys.stdout.write(out.decode("utf-8", errors="replace"))
             return rc
-        if cmd in ("init", "unlock", "_export", "_save") and not is_server():
+        if cmd in ("init", "unlock", "lock", "_export", "_save") and not is_server():
+            if cmd == "lock":
+                return ssh(["lock"])[0]
             if cmd == "unlock":
                 return ssh(["unlock"], tty=True)[0]
             if cmd == "init":
@@ -722,6 +725,11 @@ def main(argv=None, restricted=None):
             r = subprocess.run(["gpg", "--decrypt", "--output", os.devnull] + shlex.split(os.environ.get("AUTH_GPG_ARGS", "")) + [p])
             print("unlocked" if r.returncode == 0 else "not unlocked")
             return 0 if r.returncode == 0 else 4
+
+        if cmd == "lock":
+            r = subprocess.run(["gpg-connect-agent", "reloadagent", "/bye"], stdout=subprocess.DEVNULL)
+            print("locked" if r.returncode == 0 else "not locked")
+            return 0 if r.returncode == 0 else 1
 
         # ---- forwarded as they are
         if cmd in ("get", "list", "totp", "foo", "seed") and not is_server():
