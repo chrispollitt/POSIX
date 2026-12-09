@@ -14,8 +14,9 @@ docstring at the top of the file. Python 3 and bash only; they run on Linux, mac
 | [qr-show](qr-show) | draw a QR code in the terminal (ANSI colours, or sixel); pure Python, no packages |
 | [netrc-retire](netrc-retire) | moves what is left in a `~/.netrc` into `~/.mu-tickets` (names only on screen, never a secret) so the netrc can be deleted; `--apply` makes the changes |
 | [lan-port](lan-port) | open, close and audit the LAN ports of cpbee; called `wan-port` (a symlink) it does the same for the ports cpbee offers to the network upstream of wan0 |
-| [wall2.c](wall2.c) | `wall` that works where utmp is gone and logind knows no tty for ssh sessions (Debian 13); C, libc only; man page [wall2.1](wall2.1) |
-| [whox.c](whox.c) | `who` for graphical sessions: who runs an X11 server or a Wayland compositor here (Xorg, Xvfb, VNC, ssh -X forwards ...); C, no libraries; man page [whox.1](whox.1) |
+| [wall2.c](wall2.c) | `wall` that works where utmp is gone and logind knows no tty for ssh sessions (Debian 13); C, libc only (built on liblogins); man page [wall2.1](wall2.1) |
+| [who2.c](who2.c), [w2.c](w2.c), [users2.c](users2.c), [write2.c](write2.c) | `who`, `w`, `users` and `write` for systems where utmp is gone: they also see the ssh and desktop terminals the originals miss, and `who2`/`w2` list the X11 and Wayland sessions (this replaces the old `whox`); C, libc only; man pages [who2.1](who2.1), [w2.1](w2.1), [users2.1](users2.1), [write2.1](write2.1) |
+| [liblogins/](liblogins/) | the static library under all of them: who is logged in, on terminals and on desktops (and the code to write to them); see [liblogins/README.md](liblogins/README.md) |
 | [msg.c](msg.c) | a stand-in for `msg.exe`, which Windows Home lacks (Cygwin; `WTSSendMessage`); same command line; man page [msg.1](msg.1) |
 | [traceroute-plus.sh](traceroute-plus.sh) | traceroute that also asks each hop about itself |
 | [auth-on-cpbee.sh](auth-on-cpbee.sh) | install or update `auth` and `identity` on cpbee |
@@ -163,17 +164,25 @@ wall2 -G "Lunch is here"                   # also a desktop notification (X11/Wa
 Control characters in the message are shown as `^X`; `mesg n` is honoured for other users' terminals (root can
 override it, unless `--respect-mesg`). Exit 0 all delivered, 2 nobody matched, 3 some failed. `man wall2`.
 
-## whox
+## who2, w2, users2, write2
 
-`who` for displays: which users run an X11 server or a Wayland compositor on this machine, and what kind.
-It reads the traces servers leave (the `/tmp/.X11-unix` and `wayland-N` sockets, `/proc/net/unix` to tell a live
-one from a crashed server's, `/proc` for the holder, and TCP 6000-6063 for `ssh -X` forwards), so it needs no
-library and no X server. Linux and Cygwin. Run as root to see every holder's pid.
+On Debian 13 `who`, `w`, `users` and `write` miss logins: there is no utmp, logind has no tty for ssh sessions
+(the blank TTY column of `w`), and a graphical terminal such as GNOME Terminal runs outside any login session.
+These four find every login the way `wall2` does, and `who2` and `w2` also list the **graphical sessions** (X11
+displays, Wayland compositors, VNC servers, `ssh -X` forwards, from the traces their servers leave: the
+`/tmp/.X11-unix` and `wayland-N` sockets, `/proc/net/unix` to tell a live one from a crashed server's, `/proc` for
+the holder, TCP 6000-6063 for forwards) with no library and no X server. Linux and Cygwin. Run as root to see
+every holder's pid and every ssh client's address. This replaces the old `whox`: `who2 --displays` is the same list.
 
 ```bash
-whox -H                   # USER DISPLAY TYPE SINCE PID WHAT
-whox -t vnc,xvfb,forward  # only those kinds (xorg xwayland xvfb vnc nested xwin forward tcp wayland ...)
-whox -q                   # just the counts;  -l the whole command line;  -a also stale sockets
+who2 -H -T -u                       # NAME LINE TIME IDLE PID COMMENT: terminals and graphical sessions, + or - for mesg
+who2 --displays --type vnc,xvfb,forward   # only those kinds (xorg xwayland xvfb vnc nested xwin forward tcp wayland ...)
+w2                                  # w's columns, with the TTY and FROM filled in, and the displays
+w2 -s chris                         # short form (no LOGIN@, JCPU, PCPU), one user
+users2 -u                           # chris root
+write2 chris                        # type a message; the user's most recently used terminal that accepts messages
+write2 -a chris                     # every terminal of the user;  write2 chris pts/3 picks one
+make who2 w2 users2 write2 && sudo make install-write2 install-who2 install-w2 install-users2   # or: sudo make install
 ```
 
 For the session of a logged-in user (rather than who runs the server) `loginctl list-sessions` shows Type and Display.
@@ -194,11 +203,12 @@ msg \* /L                         # who would get it
 
 ```bash
 sudo make install           # auth, identity, lan-port, traceroute-plus.sh -> /usr/local/bin; and, if there is a C compiler,
-                            # wall2 + whox (Linux, Cygwin) and msg (Cygwin) with their man pages (no compiler: a note, not an error)
+                            # wall2, who2, w2, users2, write2 (Linux, Cygwin) and msg (Cygwin) with their man pages
+                            # (no compiler: a note, not an error); an old whox is removed
 sudo make install-cpbee     # on cpbee: upnp-sync-cmrouter -> /usr/local/sbin, the /router page -> /opt/trafficgraph
                             # (traffic service restarted); the router code itself is ../cmpi-router
 make diff                   # repo against the installed copies
-make check                  # syntax checks and the lan-port, net-login, qr, wall2, msg and whox tests
+make check                  # syntax checks and the lan-port, net-login, qr, wall2, who2, w2/users2/write2/liblogins and msg tests
 ```
 
 ## net-login: ssh, sudo and telnet that answer for you

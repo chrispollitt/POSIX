@@ -1,0 +1,81 @@
+.TH W2 1 "December 2026" "net-utils" "User Commands"
+.SH NAME
+w2 \- show who is logged in and what they are doing
+.SH SYNOPSIS
+.B w2
+[\fIOPTION\fR]... [\fIUSER\fR]...
+.SH DESCRIPTION
+.B w2
+is
+.BR w (1)
+for systems where utmp is gone (Debian 13 and later).  \fBw\fR asks logind for its sessions and shows a blank
+TTY for the ssh sessions logind knows no tty for, and nothing at all for a terminal that is in no login
+session (GNOME Terminal).  \fBw2\fR finds the terminals itself (see \fBwall2\fR(1) for the sources; the code
+is shared, liblogins) and fills in every column, and it also lists the X11 and Wayland sessions
+(see \fBwho2\fR(1)).
+.PP
+The heading line shows the time, how long the system has been up, the number of logins and the load average.
+The columns are:
+.TP
+.B USER
+The user.
+.TP
+.B TTY
+The terminal; for a graphical session its display (\fB:0\fR, \fBwayland\-0\fR).
+.TP
+.B FROM
+The host an ssh login came from: from utmp, or from \fBSSH_CONNECTION\fR in the environment of the session's
+first process (another user's needs root).  For a graphical session its kind (\fBxorg\fR, \fBxwayland\fR,
+\fBvnc\fR, \fBforward\fR ...).  \fB\-\fR when not known or local.
+.TP
+.B LOGIN@
+When the login started: the time today, the weekday and hour within the last week, the date for older.  For a
+terminal that is not in utmp, the start of its first process.
+.TP
+.B IDLE
+Time since the terminal was last used (its access time).  \fB?\fR for a graphical session.
+.TP
+.B JCPU
+CPU time used by everything on the terminal, children included.
+.TP
+.B PCPU
+CPU time used by the foreground process.
+.TP
+.B WHAT
+The command line of the foreground process.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-no\-header\fR
+Leave out the heading line (the time, uptime, users and load).
+.TP
+\fB\-s\fR, \fB\-\-short\fR
+Leave out LOGIN@, JCPU and PCPU.
+.TP
+\fB\-f\fR, \fB\-\-no\-from\fR
+Leave out the FROM column.
+.TP
+\fB\-\-terminals\fR
+Only terminals.
+.TP
+\fB\-\-displays\fR
+Only graphical sessions.
+.TP
+\fB\-S\fR, \fB\-\-source\fR=\fILIST\fR
+Where to look for terminals: \fButmp\fR, \fBlogind\fR, \fBprocs\fR, \fBauto\fR (the default) or \fBall\fR.
+.TP
+\fB\-\-help\fR, \fB\-V\fR, \fB\-\-version\fR
+Usage and version.
+.PP
+A \fIUSER\fR argument shows only that user's logins.
+.SH EXIT STATUS
+0 if something was listed, 1 on an error, 2 if nothing was found.
+.SH SEE ALSO
+.BR w (1),
+.BR who2 (1),
+.BR users2 (1),
+.BR wall2 (1),
+.BR write2 (1)
+.SH BUGS
+Linux and Cygwin only (it reads \fI/proc\fR).  On Cygwin the CPU columns are what Cygwin's \fI/proc\fR reports,
+and FROM is empty.  The login time of a terminal not in utmp is approximate, and a terminal held open by a
+long-lived process (a tmux server) shows that process's start.

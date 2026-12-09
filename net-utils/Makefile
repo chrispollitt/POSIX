@@ -3,25 +3,26 @@
 #   make                 what is here and where it would go
 #   sudo make install    the command-line tools          -> $(PREFIX)/bin           (any machine)
 #                        and the C tools that suit this machine, when there is a C compiler (else a note, not an error):
-#                        wall2 and whox (Linux, Cygwin), msg (Cygwin only); built as the user who ran sudo, not as root
+#                        wall2 who2 w2 users2 write2 (Linux, Cygwin; built on liblogins/), msg (Cygwin only); built as the user who ran sudo
 #   sudo make install-cpbee   the cpbee router parts      (run on cpbee, after `make install`), from ../cmpi-router
 #        $(PREFIX)/sbin/upnp-sync-cmrouter     passes UPnP mappings on to the upstream router
 #        $(TRAFFIC_DIR)/router.py, router.html the /router web page (the traffic service is restarted)
 #      setup-router.sh is not copied: it runs from the repo (~/cmpi-router is a symlink to ../cmpi-router), and
 #      `sudo ./bin/setup-router.sh upnp` there installs miniupnpd, the systemd units and the firewall rules itself.
 #   (each C tool can also be done alone; `make install` does all of these that suit the machine)
-#   make wall2           build wall2 (C; wall that works where utmp is gone and logind knows no tty for ssh sessions)
-#   make wall2 && sudo make install-wall2   install it set-group-ID tty (so users can write to each other's terminals) + man page
+#   make liblogins/liblogins.a   the static library behind the C tools (who is logged in: terminals and desktops)
+#   make wall2 who2 w2 users2 write2   the C tools: wall, who (+ X11/Wayland sessions), w, users, write, for systems where
+#                        utmp is gone and logind knows no tty for ssh sessions; install-NAME installs one + its man page
+#   make wall2 && sudo make install-wall2   (also write2) install it set-group-ID tty (so users can write to each other's terminals)
 #   make msg && make install-msg   (Cygwin) build and install msg, a stand-in for the msg.exe that Windows Home lacks;
 #                        skipped if this Windows has its own msg.exe (FORCE=1 to install it anyway)
-#   make whox && make install-whox   build and install whox (C; who for X11/Wayland sessions) + man page
-#   make check           syntax of everything, and the tests that need nothing but a shell (wall2's, msg's and whox's too, where there is a C compiler)
+#   make check           syntax of everything, and the tests that need nothing but a shell (the C tools' too, where there is a C compiler)
 #   make diff            repo against the installed copies (what `install` would change)
 #   sudo make uninstall  remove what `install` and `install-cpbee` put in place (not setup-router.sh's own work)
 #
 # Variables: PREFIX (/usr/local), DESTDIR (staging root, for packaging or a dry run), TRAFFIC_DIR (/opt/trafficgraph),
-#            CC, CFLAGS (the C tools), WALL2_GROUP (tty when root installs on a system that has that group; empty =
-#            install wall2 plain mode 755, as on Cygwin or for a non-root PREFIX), MANDIR ($(PREFIX)/share/man).
+#            CC, CFLAGS (the C tools), TTY_GROUP (tty when root installs on a system that has that group; empty =
+#            install wall2 and write2 plain mode 755, as on Cygwin or for a non-root PREFIX), MANDIR ($(PREFIX)/share/man).
 
 PREFIX      ?= /usr/local
 DESTDIR     ?=
@@ -38,23 +39,32 @@ CPR       := ../cmpi-router
 INSTALL   := install
 CC          ?= cc
 CFLAGS      ?= -O2 -Wall -Wextra
-WALL2_GROUP ?= $(if $(filter 0,$(shell id -u)),$(if $(shell getent group tty 2>/dev/null),tty))
+TTY_GROUP   ?= $(if $(filter 0,$(shell id -u)),$(if $(shell getent group tty 2>/dev/null),tty))
 MANDIR      ?= $(PREFIX)/share/man
 
-# the C tools that suit this machine: wall2 and whox read /proc (Linux, Cygwin); msg is the Windows WTS API (Cygwin)
-UNAME  := $(shell uname -s)
-NATIVE := $(if $(filter Linux CYGWIN%,$(UNAME)),wall2 whox) $(if $(filter CYGWIN%,$(UNAME)),msg)
+# the C tools that suit this machine: they read /proc (Linux, Cygwin) through liblogins; msg is the Windows WTS API (Cygwin)
+# wall2 and write2 are installed set-group-ID tty (to write to other users' terminals); the rest are plain
+UNAME      := $(shell uname -s)
+SGID_TOOLS := wall2 write2
+PLAIN_TOOLS := who2 w2 users2
+CTOOLS     := $(SGID_TOOLS) $(PLAIN_TOOLS)
+NATIVE     := $(if $(filter Linux CYGWIN%,$(UNAME)),$(CTOOLS)) $(if $(filter CYGWIN%,$(UNAME)),msg)
+LIB        := liblogins/liblogins.a
+LIBOBJ     := $(patsubst %.c,%.o,$(wildcard liblogins/lg_*.c))
+LIBHDR     := liblogins/logins.h liblogins/lg_internal.h
 # under sudo, build as the user who ran it, so the repo does not fill with root-owned binaries
 BUILD_AS := $(if $(SUDO_USER),$(if $(filter 0,$(shell id -u)),sudo -u $(SUDO_USER)))
 
-.PHONY: all help install uninstall install-tools install-native install-cpbee uninstall-cpbee install-wall2 uninstall-wall2 install-msg uninstall-msg install-whox uninstall-whox clean check diff
+.PHONY: all help install uninstall install-tools install-native install-cpbee uninstall-cpbee install-msg uninstall-msg uninstall-whox clean check diff \
+	$(addprefix install-,$(CTOOLS)) $(addprefix uninstall-,$(CTOOLS))
 
 all help:
 	@echo "tools     -> $(DESTDIR)$(PREFIX)/bin:  $(TOOLS)"
 	@echo "cpbee     -> $(DESTDIR)$(PREFIX)/sbin/upnp-sync-cmrouter, $(DESTDIR)$(TRAFFIC_DIR)/router.{py,html}"
-	@echo "C tools   -> $(DESTDIR)$(PREFIX)/bin, with man pages, by \`make install\` (or alone: install-wall2, install-msg, install-whox); for this machine: $(NATIVE)"
-	@echo "             wall2: setgid tty when root installs it (plain 755 otherwise); msg: Cygwin / Windows Home only (a stand-in for the msg.exe that Home lacks); whox: who for X11/Wayland sessions"
-	@echo "make install | install-cpbee | install-wall2 | install-msg | install-whox | check | diff | uninstall      (see the top of this Makefile)"
+	@echo "C tools   -> $(DESTDIR)$(PREFIX)/bin, with man pages, by \`make install\` (or alone: install-wall2 install-who2 install-w2 install-users2 install-write2 install-msg); for this machine: $(NATIVE)"
+	@echo "             wall2, write2: setgid tty when root installs them (plain 755 otherwise); who2 w2 users2: who, w, users that also see ssh/desktop terminals and X11/Wayland sessions"
+	@echo "             msg: Cygwin / Windows Home only (a stand-in for the msg.exe that Home lacks)"
+	@echo "make install | install-cpbee | install-wall2 ... | install-msg | check | diff | uninstall      (see the top of this Makefile)"
 
 install: install-tools install-native
 
@@ -72,17 +82,30 @@ install-tools:
 	cd $(DESTDIR)$(PREFIX)/bin && for l in $(MFA_LINKS); do ln -sf net-login $$l; done
 	cd $(DESTDIR)$(PREFIX)/bin && for l in $(PORT_LINKS); do ln -sf lan-port $$l; done
 
-wall2: wall2.c
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ wall2.c
+# liblogins: who is logged in (terminals and desktops), the library the C tools are built on
+liblogins/%.o: liblogins/%.c $(LIBHDR)
+	$(CC) $(CFLAGS) -c -o $@ $<
 
-# build first (make wall2), then install with sudo: a build under sudo would leave a root-owned wall2 here
-install-wall2: wall2
+$(LIB): $(LIBOBJ)
+	$(AR) rcs $@ $(LIBOBJ)
+
+$(CTOOLS): %: %.c $(LIB) liblogins/logins.h liblogins/lgtool.h
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(LIB)
+
+# build first (make wall2), then install with sudo: a build under sudo would leave a root-owned binary here
+$(addprefix install-,$(SGID_TOOLS)): install-%: %
 	$(INSTALL) -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(MANDIR)/man1
-	$(INSTALL) $(if $(WALL2_GROUP),-m 2755 -g $(WALL2_GROUP),-m 755) wall2 $(DESTDIR)$(PREFIX)/bin/
-	$(INSTALL) -m 644 wall2.1 $(DESTDIR)$(MANDIR)/man1/
+	$(INSTALL) $(if $(TTY_GROUP),-m 2755 -g $(TTY_GROUP),-m 755) $* $(DESTDIR)$(PREFIX)/bin/
+	$(INSTALL) -m 644 $*.1 $(DESTDIR)$(MANDIR)/man1/
 
-uninstall-wall2:
-	rm -f $(DESTDIR)$(PREFIX)/bin/wall2 $(DESTDIR)$(MANDIR)/man1/wall2.1
+$(addprefix install-,$(PLAIN_TOOLS)): install-%: %
+	$(INSTALL) -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(MANDIR)/man1
+	$(INSTALL) -m 755 $* $(DESTDIR)$(PREFIX)/bin/
+	$(INSTALL) -m 644 $*.1 $(DESTDIR)$(MANDIR)/man1/
+	@if [ "$*" = who2 ]; then $(MAKE) --no-print-directory uninstall-whox; fi
+
+$(addprefix uninstall-,$(CTOOLS)): uninstall-%:
+	rm -f $(DESTDIR)$(PREFIX)/bin/$* $(DESTDIR)$(PREFIX)/bin/$*.exe $(DESTDIR)$(MANDIR)/man1/$*.1
 
 # msg: Cygwin only (the Windows WTS API); leaves a Windows that has its own msg.exe alone unless FORCE=1
 msg: msg.c
@@ -100,19 +123,14 @@ install-msg: msg
 uninstall-msg:
 	rm -f $(DESTDIR)$(PREFIX)/bin/msg $(DESTDIR)$(PREFIX)/bin/msg.exe $(DESTDIR)$(MANDIR)/man1/msg.1
 
-whox: whox.c
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ whox.c
-
-install-whox: whox
-	$(INSTALL) -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(MANDIR)/man1
-	$(INSTALL) -m 755 whox $(DESTDIR)$(PREFIX)/bin/
-	$(INSTALL) -m 644 whox.1 $(DESTDIR)$(MANDIR)/man1/
-
+# whox was folded into who2 (who2 --displays); an old install is removed by install-who2 and by uninstall
 uninstall-whox:
-	rm -f $(DESTDIR)$(PREFIX)/bin/whox $(DESTDIR)$(PREFIX)/bin/whox.exe $(DESTDIR)$(MANDIR)/man1/whox.1
+	@if [ -e $(DESTDIR)$(PREFIX)/bin/whox ] || [ -e $(DESTDIR)$(PREFIX)/bin/whox.exe ] || [ -e $(DESTDIR)$(MANDIR)/man1/whox.1 ]; then \
+	  rm -f $(DESTDIR)$(PREFIX)/bin/whox $(DESTDIR)$(PREFIX)/bin/whox.exe $(DESTDIR)$(MANDIR)/man1/whox.1; \
+	  echo "removed the old whox (who2 --displays shows the same sessions)"; fi
 
 clean:
-	rm -f wall2 wall2.exe msg msg.exe whox whox.exe
+	rm -f $(CTOOLS) $(addsuffix .exe,$(CTOOLS)) msg msg.exe liblogins/*.o $(LIB)
 
 install-cpbee:
 	$(INSTALL) -d $(DESTDIR)$(PREFIX)/sbin
@@ -123,7 +141,7 @@ install-cpbee:
 	  if [ -z "$(DESTDIR)" ] && systemctl is-enabled trafficgraph >/dev/null 2>&1; then systemctl restart trafficgraph && echo "trafficgraph restarted"; fi; \
 	else echo "$(TRAFFIC_DIR) not found: traffic graphs are not installed here, the /router page files were skipped"; fi
 
-uninstall: uninstall-cpbee uninstall-wall2 uninstall-msg uninstall-whox
+uninstall: uninstall-cpbee $(addprefix uninstall-,$(CTOOLS)) uninstall-msg uninstall-whox
 	cd $(DESTDIR)$(PREFIX)/bin && rm -f $(TOOLS) $(MFA_LINKS) $(PORT_LINKS)
 
 uninstall-cpbee:
@@ -137,8 +155,9 @@ check:
 	@python3 test/test_qr.py </dev/null 2>&1 | tail -3
 	@python3 -W ignore test/test_netrc_retire.py 2>&1 | tail -3
 	@bash test/test_wall2.sh | tail -3
+	@bash test/test_who2.sh | tail -3
+	@bash test/test_tools.sh | tail -3
 	@bash test/test_msg.sh | tail -3
-	@bash test/test_whox.sh | tail -3
 
 diff:
 	@for f in $(TOOLS); do diff -q $$f $(DESTDIR)$(PREFIX)/bin/$$f 2>&1 | sed 's/^/tools: /'; done; true

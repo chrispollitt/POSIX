@@ -1,0 +1,38 @@
+.TH USERS2 1 "December 2026" "net-utils" "User Commands"
+.SH NAME
+users2 \- print the names of the users logged in
+.SH SYNOPSIS
+.B users2
+[\fIOPTION\fR]...
+.SH DESCRIPTION
+.B users2
+is
+.BR users (1)
+for systems where utmp is gone (Debian 13 and later): it counts the ssh and desktop terminals that \fBusers\fR
+misses, and the X11 and Wayland sessions (see \fBwho2\fR(1) and \fBwall2\fR(1); the code is shared, liblogins).
+It prints the names sorted, once for each login, on one line.
+.SH OPTIONS
+.TP
+\fB\-u\fR, \fB\-\-unique\fR
+Each user once.
+.TP
+\fB\-c\fR, \fB\-\-count\fR
+Print the number of logins (of users, with \fB\-u\fR) instead of the names.
+.TP
+\fB\-\-terminals\fR
+Terminals only.
+.TP
+\fB\-\-displays\fR
+Graphical sessions only.
+.TP
+\fB\-S\fR, \fB\-\-source\fR=\fILIST\fR
+Where to look for terminals: \fButmp\fR, \fBlogind\fR, \fBprocs\fR, \fBauto\fR (the default) or \fBall\fR.
+.TP
+\fB\-h\fR, \fB\-\-help\fR, \fB\-V\fR, \fB\-\-version\fR
+Usage and version.
+.SH EXIT STATUS
+0 if someone is logged in, 1 on an error, 2 if nobody is.
+.SH SEE ALSO
+.BR users (1),
+.BR who2 (1),
+.BR w2 (1)

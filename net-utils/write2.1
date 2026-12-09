@@ -1,0 +1,52 @@
+.TH WRITE2 1 "December 2026" "net-utils" "User Commands"
+.SH NAME
+write2 \- send a message to another user's terminal
+.SH SYNOPSIS
+.B write2
+[\fIOPTION\fR]...
+.I USER
+[\fITTY\fR]
+.SH DESCRIPTION
+.B write2
+is
+.BR write (1)
+for systems where utmp is gone (Debian 13 and later), where \fBwrite\fR does not know the user's ssh or desktop
+terminals.  It finds the terminals itself (see \fBwall2\fR(1) for the sources; the code is shared, liblogins).
+.PP
+It sends what you type, or the standard input, to the terminal of \fIUSER\fR a line at a time, after a header
+\fBMessage from you@host on pts/1 at 12:30 ...\fR; end with end-of-file (Ctrl-D), and the user sees \fBEOF\fR.
+Without \fITTY\fR it picks the user's terminal that was used most recently and accepts messages
+(\fBmesg y\fR), and says so on standard error when there are others.  A terminal with \fBmesg n\fR is refused,
+except for root.  Control characters you type are shown to the user as \fB^X\fR: a message cannot drive their
+terminal.
+.SH OPTIONS
+.TP
+.I USER
+Who to write to.
+.TP
+.I TTY
+Which of the user's terminals (\fBpts/3\fR or \fB/dev/pts/3\fR).
+.TP
+\fB\-a\fR, \fB\-\-all\fR
+Write to every terminal of the user that accepts messages.
+.TP
+\fB\-t\fR, \fB\-\-timeout\fR=\fISECONDS\fR
+Give up on a terminal that stays blocked, after this long (300).
+.TP
+\fB\-S\fR, \fB\-\-source\fR=\fILIST\fR
+Where to look for terminals: \fButmp\fR, \fBlogind\fR, \fBprocs\fR, \fBauto\fR (the default) or \fBall\fR.
+.TP
+\fB\-h\fR, \fB\-\-help\fR, \fB\-V\fR, \fB\-\-version\fR
+Usage and version.
+.SH EXIT STATUS
+0 if the message was sent, 1 on an error (the user is not logged in, no terminal accepts messages, ...).
+.SH SECURITY
+Like \fBwall2\fR, \fBwrite2\fR is meant to be installed set-group-ID \fBtty\fR (\fBmake install\fR does this
+when root runs it) so that users can write to each other's terminals.  It drops the extra group at the start
+and takes it back only to open each terminal, checking that what it opened is still the terminal it found.
+Everything else, including reading your input, runs with your own group.
+.SH SEE ALSO
+.BR write (1),
+.BR mesg (1),
+.BR wall2 (1),
+.BR who2 (1)

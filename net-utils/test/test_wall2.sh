@@ -10,7 +10,7 @@
 set -uo pipefail
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-SRC="$here/../wall2.c"
+SRC="$here/../wall2.c $here/../liblogins/lg_util.c $here/../liblogins/lg_term.c $here/../liblogins/lg_display.c $here/../liblogins/lg_notify.c"
 
 case "$(uname -s)" in Linux|CYGWIN*) os_ok=1 ;; *) os_ok= ;; esac
 if [ -z "$os_ok" ] || ! command -v "${CC:-cc}" >/dev/null || ! command -v python3 >/dev/null; then
@@ -30,7 +30,7 @@ OUT="$SANDBOX/out"
 w() { "$W" "$@" > "$OUT" 2>&1 < /dev/null; RC=$?; }                 # output in $OUT, status in $RC
 
 t build
-if ${CC:-cc} -O2 -Wall -Wextra -Werror -o "$W" "$SRC" 2> "$SANDBOX/cc.log"; then ok "compiles with -Wall -Wextra -Werror"
+if ${CC:-cc} -O2 -Wall -Wextra -Werror -o "$W" $SRC 2> "$SANDBOX/cc.log"; then ok "compiles with -Wall -Wextra -Werror"
 else bad "compile failed"; cat "$SANDBOX/cc.log"; echo "wall2 tests: $PASS passed, $FAIL failed"; exit 1; fi
 
 t options

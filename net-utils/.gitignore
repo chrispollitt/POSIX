@@ -2,5 +2,13 @@
 /wall2.exe
 /msg
 /msg.exe
-/whox
-/whox.exe
+/who2
+/who2.exe
+/w2
+/w2.exe
+/users2
+/users2.exe
+/write2
+/write2.exe
+/liblogins/*.o
+/liblogins/*.a

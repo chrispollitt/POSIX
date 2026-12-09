@@ -1,0 +1,121 @@
+.TH WHO2 1 "December 2026" "net-utils" "User Commands"
+.SH NAME
+who2 \- show who is logged in: terminals and graphical sessions
+.SH SYNOPSIS
+.B who2
+[\fIOPTION\fR]... [ am i ]
+.SH DESCRIPTION
+.B who2
+is
+.BR who (1)
+for systems where utmp is gone (Debian 13 and later) and for the logins \fBwho\fR cannot see.  It lists
+.IP \(bu 3
+the \fBterminals\fR of everyone logged in, including ssh sessions logind records no tty for and graphical
+terminals (GNOME Terminal's shells run as user services, outside any login session), and
+.IP \(bu 3
+the \fBgraphical sessions\fR: X11 displays, Wayland compositors, VNC servers, \fBssh \-X\fR forwards.
+.PP
+Terminals come from the utmp file (if the system has one), from the login sessions found in \fI/proc\fR, and
+from the controlling terminal of every process: see \fBwall2\fR(1), which uses the same code (liblogins), for
+the three sources.  Graphical sessions are found from the traces the servers leave; nothing is asked of the
+servers themselves:
+.TP
+.I /tmp/.X11-unix/Xn
+The socket of display \fB:n\fR.
+.TP
+.I /run/user/UID/wayland-n
+The socket of a Wayland compositor.
+.TP
+.I /proc/net/unix
+Whether anything still listens on a socket (a server that crashed leaves its socket behind: that row is
+hidden, or marked \fB(stale)\fR with \fB\-\-all\fR).
+.TP
+.IR /proc/PID/fd ", " /proc/PID/cmdline
+Which process holds the socket and what it is.  Another user's process can only be looked into by root; for
+those rows the pid is \fB-\fR, the user is the socket's owner, and an X server is still recognized by
+the \fB:n\fR in its command line.
+.TP
+.I /proc/net/tcp
+Listeners on TCP ports 6000\-6063: an \fBssh \-X\fR forward (loopback, shown as \fBforward\fR) or a server
+started with \fB\-listen tcp\fR (\fBtcp\fR).
+.PP
+The kinds of graphical session are \fBxorg\fR, \fBxwayland\fR, \fBxvfb\fR, \fBvnc\fR (Xvnc, TigerVNC),
+\fBnested\fR (Xephyr, Xnest), \fBxwin\fR, \fBxrdp\fR, \fBx11\fR (an X server of some other name),
+\fBforward\fR, \fBtcp\fR and \fBwayland\fR.
+.PP
+The columns are those of \fBwho\fR: NAME, LINE (\fBpts/1\fR; for a graphical session its display, \fB:0\fR or
+\fBwayland\-0\fR), TIME and COMMENT.  The comment of a terminal is the host an ssh login came from, in
+parentheses; that of a graphical session is its kind and the program that runs it.  The login time of a
+terminal that is not in utmp is the start of the first process on it.
+.SH OPTIONS
+.TP
+\fB\-H\fR, \fB\-\-heading\fR
+Print a line of column headings.
+.TP
+\fB\-q\fR, \fB\-\-count\fR
+Print all the names on one line and the number of logins (\fB# users=3\fR).
+.TP
+\fB\-u\fR, \fB\-\-idle\fR
+Add the idle time (\fBHH:MM\fR, \fB.\fR for under a minute, \fBold\fR for over a day, \fB?\fR if not known;
+the terminal's last-access time) and a process id: that of the foreground process on a terminal, of the server
+for a graphical session.
+.TP
+\fB\-T\fR, \fB\-w\fR, \fB\-\-mesg\fR
+Add the state of \fBmesg\fR(1) after the name: \fB+\fR others may write to the terminal, \fB\-\fR they may
+not, \fB?\fR a graphical session.
+.TP
+\fB\-m\fR
+Only the terminal this program runs on (as does the argument pair \fBam i\fR).
+.TP
+\fB\-a\fR, \fB\-\-all\fR
+\fB\-T\fR and \fB\-u\fR, and also graphical sockets that nothing listens on any more.
+.TP
+\fB\-s\fR
+Accepted and ignored.
+.TP
+\fB\-U\fR, \fB\-\-user\fR=\fIUSER\fR[,\fIUSER\fR]
+Only these users.  May be repeated.
+.TP
+\fB\-\-terminals\fR
+Only terminals.
+.TP
+\fB\-X\fR, \fB\-\-displays\fR
+Only graphical sessions.
+.TP
+\fB\-\-type\fR=\fITYPE\fR[,\fITYPE\fR]
+Only these kinds of graphical session (terminals are left out).
+.TP
+\fB\-\-long\fR
+Show the whole command line of a graphical session's server instead of the program name.
+.TP
+\fB\-S\fR, \fB\-\-source\fR=\fILIST\fR
+Where to look for terminals: \fButmp\fR, \fBlogind\fR, \fBprocs\fR (comma separated), \fBauto\fR (the default) or
+\fBall\fR.  See \fBwall2\fR(1).
+.TP
+\fB\-h\fR, \fB\-\-help\fR, \fB\-V\fR, \fB\-\-version\fR
+Usage and version.
+.SH EXIT STATUS
+0 if something was listed, 1 on an error, 2 if nothing was found (\fBwho\fR itself always exits 0).
+.SH ENVIRONMENT
+.TP
+.B LG_X11_DIR, LG_RUN_DIR
+Replace \fI/tmp/.X11-unix\fR and \fI/run/user\fR (for testing).
+.SH EXAMPLES
+.nf
+who2 -H -T -u
+who2 \-\-displays \-\-type=vnc,xvfb,forward
+who2 -q
+sudo who2 \-\-displays \-\-long
+.fi
+.SH SEE ALSO
+.BR who (1),
+.BR w2 (1),
+.BR users2 (1),
+.BR wall2 (1),
+.BR write2 (1),
+.BR loginctl (1)
+.SH BUGS
+Linux and Cygwin only (it reads \fI/proc\fR).  Cygwin has no \fI/proc/net\fR, and WSL1 has only empty ones, so
+there stale sockets and ssh forwards are not recognized (WSL2 is a real Linux kernel and has everything).  A
+server in another mount namespace (a container) is not seen.  The user of an X server started by a display
+manager as root is root; for the session of a logged-in user use \fBloginctl list-sessions\fR (Type, Display).

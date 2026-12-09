@@ -16,7 +16,7 @@ then asks systemd-logind for each session's terminal, which logind does not know
 for SSH sessions.
 .B wall2
 needs no library beyond libc (it does not use libsystemd) and finds the terminals itself,
-from three sources:
+from three sources (the code is liblogins, shared with \fBwho2\fR, \fBw2\fR, \fBusers2\fR and \fBwrite2\fR):
 .TP
 .B utmp
 The utmp file, where the system still has one.
@@ -173,6 +173,10 @@ wall2 \-G "Lunch is here"       # terminals and desktop notifications
 .BR wall (1),
 .BR mesg (1),
 .BR who (1),
+.BR who2 (1),
+.BR w2 (1),
+.BR users2 (1),
+.BR write2 (1),
 .BR loginctl (1),
 .BR utmp (5)
 .SH BUGS
