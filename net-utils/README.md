@@ -19,6 +19,8 @@ docstring at the top of the file. Python 3 and bash only; they run on Linux, mac
 | [msg.c](msg.c) | a stand-in for `msg.exe`, which Windows Home lacks (Cygwin; `WTSSendMessage`); same command line; man page [msg.1](msg.1) |
 | [traceroute-plus.sh](traceroute-plus.sh) | traceroute that also asks each hop about itself |
 | [auth-on-cpbee.sh](auth-on-cpbee.sh) | install or update `auth` and `identity` on cpbee |
+| [dpapi-askpass-install.sh](dpapi-askpass-install.sh) | Cygwin laptop: keep the ssh-key passphrases under Windows DPAPI and load the keys once through one `keychain` agent for every shell (`--undo` takes it out) |
+| [vault-autounlock-install.sh](vault-autounlock-install.sh) | Cygwin laptop: unlock the `auth` vault on cpbee from the Windows logon in each new shell, so `ssh -t cpbee auth unlock` is not needed (`--undo` takes it out) |
 | [cpbee-sudo-mfa-setup.sh](cpbee-sudo-mfa-setup.sh) | make `sudo` on cpbee ask for a one-time code, and turn direct root login off |
 | [USAGE.md](USAGE.md) | day-to-day use of `identity` and `auth`: unlocking, adding and changing passwords, how the tools get them |
 
@@ -189,6 +191,29 @@ make msg && make install-msg      # skipped on a Windows that has its own msg.ex
 msg \* /TIME:30 "Back in five minutes"
 msg \* /L                         # who would get it
 ```
+
+## dpapi-askpass-install.sh and vault-autounlock-install.sh
+
+Two installers for a Windows laptop running Cygwin, so a new shell needs no passphrase typing. Both keep the secret in a
+**DPAPI blob** (`CurrentUser` scope: only your Windows logon can decrypt it, only on that machine, so a blob is useless
+if copied), ask for it at a prompt, check it before keeping it, and add one marked block to `~/.bash_profile` (a copy
+goes to `~/BAK/` first). Run each again any time; `--undo` removes the block, `--undo --purge` also deletes the blobs.
+
+```bash
+./dpapi-askpass-install.sh      # ~/.ssh/dpapi/: askpass.sh + a blob per key; keychain runs ONE ssh-agent for all shells
+./vault-autounlock-install.sh   # ~/.config/auth-unlock/: auto-unlock.sh + master.blob; each shell unlocks the vault on cpbee
+```
+
+- `dpapi-askpass-install.sh` handles `~/.ssh/id_ed25519` and `~/.ssh/id_ed25519_github` (a key with no passphrase is
+  skipped). It proves each passphrase by loading the key into a throwaway agent through `askpass.sh`. Needs `keychain`.
+- `vault-autounlock-install.sh` reads the vault key's keygrips from cpbee, makes sure `allow-preset-passphrase` is in
+  cpbee's `gpg-agent.conf`, and proves the passphrase by really reading the vault (`auth list`). `auto-unlock.sh` sends the
+  passphrase to `gpg-preset-passphrase` on cpbee over ssh stdin (never on a command line), and does nothing when the vault is
+  already unlocked. `--host` and `--key` change the server and the gpg key name.
+- **What this trades:** anything running as you on the logged-in laptop can decrypt the blobs, the same as it could read an
+  unlocked agent. The vault itself is as unlocked as before (the agent's cache time on cpbee still applies).
+
+Tests: `bash net-utils/test/test_dpapi_unlock.sh` (fake powershell, fake ssh, fake HOME; touches nothing real).
 
 ## Installing: make
 
@@ -410,5 +435,6 @@ python3 net-utils/test/test_auth.py
 python3 net-utils/test/test_identity.py
 bash net-utils/test/test_lan_port.sh
 bash net-utils/test/test_net_login.sh
+bash net-utils/test/test_dpapi_unlock.sh
 python3 net-utils/test/test_qr.py
 ```
