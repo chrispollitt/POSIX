@@ -148,10 +148,11 @@ uninstall-cpbee:
 	rm -f $(DESTDIR)$(PREFIX)/sbin/upnp-sync-cmrouter
 
 check:
-	@for f in auth-askpass auth-canary auth-ftp auth-telnet git-credential-auth lan-port mfa-seed traceroute-plus.sh test/test_lan_port.sh test/test_net_login.sh $(CPR)/bin/setup-router.sh $(CPR)/bin/upnp-sync-cmrouter; do bash -n $$f || exit 1; done
+	@for f in auth-askpass auth-canary auth-ftp auth-telnet git-credential-auth lan-port mfa-seed traceroute-plus.sh dpapi-askpass-install.sh vault-autounlock-install.sh test/test_lan_port.sh test/test_net_login.sh test/test_dpapi_unlock.sh $(CPR)/bin/setup-router.sh $(CPR)/bin/upnp-sync-cmrouter; do bash -n $$f || exit 1; done
 	@python3 -c "import ast,sys; [ast.parse(open(f).read(), f) for f in sys.argv[1:]]" $(CPR)/traffic/router.py monthly-digest auth identity get_mfa_code.py netrc-retire qr-show
 	@bash test/test_lan_port.sh | tail -1
 	@bash test/test_net_login.sh | tail -3
+	@bash test/test_dpapi_unlock.sh | tail -3
 	@python3 test/test_qr.py </dev/null 2>&1 | tail -3
 	@python3 -W ignore test/test_netrc_retire.py 2>&1 | tail -3
 	@bash test/test_wall2.sh | tail -3
