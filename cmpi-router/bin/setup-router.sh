@@ -220,6 +220,8 @@ write_nft(){
     vx_in=$'    iifname "vaxtap" ip protocol icmp accept\n    iifname "vaxtap" udp dport 53 accept\n    iifname "vaxtap" tcp dport 53 accept'
     # talk(1) from the VAX (chat-setup talkd): ntalk on UDP 518; the relay ports; and the caller's own TCP listener
     # (talk binds an ephemeral port; the callee - here the VAX - connects to it, and nothing helps conntrack see that coming)
+    # and TCP 518: talkd's control port, for a client of our own on the VAX (ARTYNET calls through it)
+    vx_in+=$'\n    iifname "vaxtap" tcp dport 518 accept'
     vx_in+=$'\n    iifname "vaxtap" udp dport 518 accept\n    iifname "vaxtap" tcp dport 5181-5188 accept\n    iifname "vaxtap" tcp dport 32768-60999 accept'
     vx_fwd=$'    iifname "lan0" oifname "vaxtap" accept\n    iifname "vaxtap" oifname "lan0" accept'
   fi
